@@ -4,7 +4,7 @@ import "../public/shared/msgs.js"; // WhatsApp message texts, shared with the ad
 import { imConfigured, imApi, imIsTest, imCreateRequest, imGetRequest, imGetPayment, imPaymentOk, imMacOk } from "./instamojo.js";
 import { renderHome, homeFromBody, homeOrDefault, HOME_DEFAULT } from "./home.js";
 import { smartPrompt, finishSmart, SMART_SCHEMA, SMART_VERSION } from "./smart.js";
-import { renderPackagePage, pageFromBody, defaultPageFor, slugify, aiGeneratePage, PAGE_SECTIONS, HORMONE_PAGE } from "./pages.js";
+import { renderPackagePage, pageFromBody, defaultPageFor, slugify, aiGeneratePage, PAGE_SECTIONS, HORMONE_PAGE, withAngles } from "./pages.js";
 const M = globalThis.DSLMsg;
 
 const SLOT_START_MIN = 7 * 60;    // 07:00 – home collection runs 7 AM to 6 PM
@@ -1340,7 +1340,7 @@ async function adminPage(env, id) {
   if (!pkg) return bad("Package not found", 404);
   let page = null; try { page = pkg.page ? JSON.parse(pkg.page) : null; } catch {}
   const { page: _, ...info } = pkg;
-  return json({ package: info, page: pageFromBody(page || defaultPageFor(pkg)), saved: !!page, slug: pkg.slug || slugify(pkg.name), live: !!pkg.page_live,
+  return json({ package: info, page: withAngles(pageFromBody(page || defaultPageFor(pkg)), { ...pkg, slug: pkg.slug || slugify(pkg.name) }), saved: !!page, slug: pkg.slug || slugify(pkg.name), live: !!pkg.page_live,
     url: `/package/${pkg.slug || slugify(pkg.name)}`, ai: !!aiKey(env) });
 }
 async function adminSavePage(env, req, id) {

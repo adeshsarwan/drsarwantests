@@ -163,7 +163,41 @@ export function pageFromBody(b) {
     faq: { title: str(f.title, 120), items: arr(f.items, 15).map((x) => ({ q: str(x && x.q, 200), a: str(x && x.a, 1000) })).filter((x) => x.q && x.a) },
     seo: { title: str(seo.title, 120), description: str(seo.description, 300) },
     book: { sub: str(bk.sub, 160), meta: str(bk.meta, 100), bar: str(bk.bar, 60) },
+    angles: b.angles && typeof b.angles === "object" ? { items: arr(b.angles.items, 20).map((x) => ({ key: angleKey(x && x.key), headline: str(x && x.headline, 160),
+      subtitle: str(x && x.subtitle, 300), creatives: str(x && x.creatives, 1500) })).filter((x) => x.key && x.headline) } : null,
   };
+}
+
+// ---------------- ad angles: the hero follows the ad the visitor came from ----------------
+// Each package page can have a few "angles" (thakaan, periods, weight…), each with its own headline and line under it.
+// The page picks one from the link: ?q=<angle> first (set once per ad group / campaign in Google Ads), else the ad ID
+// Google puts in utm_content (listed under the angle's "Ad IDs"). No match → the normal hero.
+const angleKey = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30);
+const AD = (ends) => ends.map((e) => "832327146" + e).join(", ");
+export const DEFAULT_ANGLES = {
+  "female-fertility": [
+    { key: "thakaan", headline: "Thakaan, weight up-down, ya [hairfall]?", subtitle: "Thyroid aur hormones ka check – 7 tests, ek morning sample, ghar pe. Andaaza nahi, report se jaano.", creatives: AD(["696", "702", "675", "681"]) },
+    { key: "periods", headline: "Periods phir se [late]? Andaaza mat lagao.", subtitle: "LH, FSH, prolactin aur thyroid – 7 tests jo batate hain ki hormones kya kar rahe hain. Ek sample, ghar pe.", creatives: AD(["669", "648", "645", "690"]) },
+    { key: "baby", headline: "Baby plan kar rahe ho? Pehle apne [hormones] jaano.", subtitle: "AMH se egg reserve, FSH aur LH se ovulation ke signals, saath mein thyroid aur prolactin – 7 tests, ek morning sample, ghar pe.", creatives: AD(["693", "651", "699", "672"]) },
+    { key: "weight", headline: "Gym, diet sab done… phir bhi [weight stuck]?", subtitle: "Thyroid slow ho toh weight kam karna mushkil ho sakta hai. T3, T4, TSH aur 4 hormone tests – ek sample, ghar pe.", creatives: AD(["687", "666", "660", "654"]) },
+    { key: "hairfall", headline: "Shampoo badla, serum badla… [hairfall] wahi ka wahi?", subtitle: "Thyroid aur prolactin hairfall ke aam chhupe kaaran ho sakte hain. 7 tests, ek morning sample, ghar pe.", creatives: AD(["678", "684", "657", "663"]) },
+  ],
+};
+// the page's own angles, or the built-in ones for a package whose page has never had any
+export function withAngles(p, pkg) {
+  if (p.angles) return p;
+  const d = DEFAULT_ANGLES[pkg && pkg.slug];
+  return { ...p, angles: { items: d ? d.map((x) => ({ ...x })) : [] } };
+}
+export function pickAngle(p, url) {
+  const items = (p.angles && p.angles.items) || [];
+  if (!items.length || !url) return null;
+  const sp = url.searchParams;
+  const q = angleKey(sp.get("q") || sp.get("angle"));
+  if (q) { const a = items.find((x) => x.key === q); if (a) return a; }
+  const ad = String(sp.get("utm_content") || "").replace(/\D+/g, "");
+  if (ad.length >= 6) { const a = items.find((x) => x.creatives.split(/[^0-9]+/).includes(ad)); if (a) return a; }
+  return null;
 }
 
 // ---------------- HTML ----------------
@@ -468,7 +502,9 @@ function faqLd(p) {
 // Draw a package page into the home page's layout (index.html from the static assets).
 // opts: { canonical: absolute URL, preview: true when shown inside the admin editor }
 export async function renderPackagePage(env, req, pkg, page, opts = {}) {
-  const p = pageFromBody(page);
+  let p = withAngles(pageFromBody(page), pkg);
+  const angle = pickAngle(p, new URL(req.url));
+  if (angle) p = { ...p, hero: { ...p.hero, headline: angle.headline, subtitle: angle.subtitle || p.hero.subtitle } };
   const base = await env.ASSETS.fetch(new Request(new URL("/", req.url), { method: "GET" }));
   if (!base.ok) return base;
   const fasting = isFasting(pkg, p);
