@@ -182,6 +182,22 @@ export const DEFAULT_ANGLES = {
     { key: "weight", headline: "Gym, diet sab done… phir bhi [weight stuck]?", subtitle: "Thyroid slow ho toh weight kam karna mushkil ho sakta hai. T3, T4, TSH aur 4 hormone tests – ek sample, ghar pe.", creatives: AD(["687", "666", "660", "654"]) },
     { key: "hairfall", headline: "Shampoo badla, serum badla… [hairfall] wahi ka wahi?", subtitle: "Thyroid aur prolactin hairfall ke aam chhupe kaaran ho sakte hain. 7 tests, ek morning sample, ghar pe.", creatives: AD(["678", "684", "657", "663"]) },
   ],
+  "diabetes-check": [
+    { key: "patle", headline: "Patle ho, phir bhi [sugar]? Ho sakta hai.", subtitle: "Dubla-patla hona sugar se bachav nahi hai. Fasting sugar aur HbA1c (3 mahine ka average) se pata chalta hai – 10 tests, ek sample, ghar pe.",
+      creatives: "833400372892, 833400374149, 833400372916, 833400373894" },
+    { key: "family", headline: "Mummy-papa ko sugar hai? Apna [number] jaano.", subtitle: "Family mein diabetes ho toh risk badh jaata hai. HbA1c, fasting sugar aur kidney tests – 10 tests, ek sample, ghar pe.",
+      creatives: "833345376918, 833345377389, 833400305509, 833400373885" },
+    { key: "silent", headline: "Koi symptom nahi… phir bhi [sugar] badhi ho sakti hai.", subtitle: "Sugar aksar bina kisi sign ke badhti hai. HbA1c aur fasting sugar se jaano – 10 tests, ek sample, ghar pe.",
+      creatives: "833345361315, 833345377392, 833345362029, 833481730484" },
+  ],
+  "complete-health-check-up": [
+    { key: "lastcheck", headline: "Last [checkup] kab karaya tha?", subtitle: "Sugar, thyroid, liver, heart, vitamins aur 22 heavy metals – 43 tests, ek sample, ghar pe.",
+      creatives: "833402313055, 833402313058, 833402313064, 833402313061, 833482122209, 833400754486, 833400847366, 833400754552" },
+    { key: "thakaan", headline: "Din bhar [thakaan]? Vitamin D, B12 check karo.", subtitle: "Thakaan ke aam kaaran – vitamin D, B12, iron, thyroid aur sugar – sab ek saath. 43 tests, ek sample, ghar pe.",
+      creatives: "833402313067, 833402313070, 833402313076, 833402313073, 833400771079, 833482122194, 833400847660, 833400770290" },
+    { key: "parents", headline: "Papa kehte \"sab theek hai\"? Ek [checkup] gift karo.", subtitle: "Sugar, heart, liver, thyroid aur vitamins – 43 tests, ghar pe sample, report WhatsApp pe.",
+      creatives: "833402313079, 833402313082, 833402313088, 833402313085, 833400822403, 833400847666, 833345836074, 833400755404" },
+  ],
 };
 // the page's own angles, or the built-in ones for a package whose page has never had any
 export function withAngles(p, pkg) {
