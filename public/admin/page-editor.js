@@ -35,11 +35,14 @@
       after: [['note', 'Extra note (special cases)', 'ta', 'Wrap lead-ins in **double stars** to make them bold']] },
     { key: 'faq', title: 'FAQ', help: 'Questions people really ask. Also shown to Google as FAQ results.',
       fields: [['title', 'Heading', 'text']], list: { key: 'items', label: 'Question', fields: [['q', 'Question', 'text'], ['a', 'Answer', 'ta']] } },
+    { key: 'angles', noAi: true, title: 'Ad angles – headline that matches the ad', help: 'One line per ad angle (thakaan, periods, weight…). A visitor from an ad sees that angle’s headline instead of the main one. The page finds the angle from ?q=<angle> in the ad link (set once per ad group in Google Ads), or from the ad’s ID listed here. No match = the normal headline. Try it: open the page with ?q=<angle> at the end.',
+      fields: [], list: { key: 'items', label: 'Angle', fields: [['key', 'Angle name (used in ?q=)', 'text', 'Short, no spaces, e.g. thakaan'], ['headline', 'Headline for this angle', 'text', 'Put [square brackets] around words to colour them orange'],
+        ['subtitle', 'Line under it', 'ta'], ['creatives', 'Ad IDs (optional)', 'ta', 'Google Ads ad IDs for ads of this angle, comma separated – only needed for ads without ?q= in their link']] } },
     { key: 'seo', title: 'Google & booking box', help: 'Title and description Google shows, and the short texts in the booking box and bottom bar.',
       fields: [['title', 'Page title (Google)', 'text', 'Under 65 characters'], ['description', 'Description (Google)', 'ta', 'Under 155 characters']],
       extra: [['book.sub', 'Booking box: line under “Book a home test”', 'text'], ['book.meta', 'Booking box: small line under the price', 'text'], ['book.bar', 'Bottom bar: package name', 'text']] },
   ];
-  const AI_SECTIONS = SEC.map((x) => x.key);
+  const AI_SECTIONS = SEC.filter((x) => !x.noAi).map((x) => x.key);
   const HOME_SEC = [
     { key: 'hero', title: 'Top of the home page', help: 'The first thing visitors see on drsarwantests.com.',
       fields: [['badge', 'Small label', 'text', 'e.g. NABL accredited · CGHS approved · Since 2015'], ['title', 'Main heading', 'ta'], ['text', 'Text under the heading', 'ta'], ['cta', 'Button text', 'text', 'Scrolls to the packages'],
@@ -98,7 +101,7 @@ ${L.sub ? listHTML(`${path}.${i}.${L.sub.key}`, L.sub) : ''}</div>`).join('')}
     const busy = S.busy[x.key];
     return `<section class="pe-sec card" id="pe-${x.key}">
 <div class="pe-sec-h"><div><h2 class="h2" style="margin:0">${esc(x.title)}</h2><p class="meta" style="margin:4px 0 0">${esc(x.help)}</p></div>
-${S.ai && !S.home ? `<div class="pe-ai"><input class="inp" data-ins="${x.key}" placeholder="Tell the AI something (optional)" value="${esc(S.ins[x.key] || '')}" aria-label="Instructions for the AI">
+${S.ai && !S.home && !x.noAi ? `<div class="pe-ai"><input class="inp" data-ins="${x.key}" placeholder="Tell the AI something (optional)" value="${esc(S.ins[x.key] || '')}" aria-label="Instructions for the AI">
 <button type="button" class="btn sm ai" data-pe="ai" data-s="${x.key}" ${busy ? 'disabled' : ''}>${busy ? '<span class="spin"></span> Writing…' : '✨ Write with AI'}</button></div>` : ''}</div>
 ${x.key === 'hero' && !S.home ? `<div class="pe-price">Price on the page: <b>${A().money(S.pkg.price)}</b>${S.pkg.mrp ? ` <span class="meta">(MRP ${A().money(S.pkg.mrp)})</span>` : ''} <span class="meta">– comes from the package. Change it in Packages → Edit.</span></div>` : ''}
 <div class="pe-grid">${x.fields.map((f) => field(x.key, f)).join('')}${(x.extra || []).map((f) => field('', f)).join('')}</div>
