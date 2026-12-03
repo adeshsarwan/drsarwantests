@@ -311,7 +311,82 @@ function enrichTests(t, linked, pkg) {
   return { ...t, groups };
 }
 
+// ---------------- "What we check in your body": the plain-words layout for bigger packages ----------------
+// Built straight from the package's linked tests (Admin → Tests), so it always lists every test and the real count.
+// Each card is a body area: what it tells you in everyday words, then the test names as chips.
+const BODY_AREAS = [
+  { key: "sugar", name: "Sugar & diabetes", tells: "Your sugar today, your 3-month average, and whether your body is starting to resist insulin – often years before diabetes shows." },
+  { key: "heart", name: "Heart", tells: "Markers linked to the risk of heart disease, such as cholesterol and inflammation in the blood vessels." },
+  { key: "liver", name: "Liver", tells: "How well your liver is working, and early signs of fatty liver or liver strain." },
+  { key: "kidney", name: "Kidneys", tells: "How well your kidneys clean your blood, and early signs of kidney damage." },
+  { key: "thyroid", name: "Thyroid", tells: "Whether your thyroid is too slow or too fast – a common, easy-to-treat cause of tiredness, weight change and hair fall." },
+  { key: "vitamin", name: "Vitamins & iron", tells: "Whether low vitamin D, B12, folate or iron could be behind tiredness, weakness, hair fall or poor focus." },
+  { key: "blood", name: "Blood health", tells: "Anaemia, signs of infection, and how well your blood carries oxygen." },
+  { key: "salts", name: "Body salts", tells: "Sodium, potassium and chloride – the salts that keep your muscles, nerves and heartbeat steady." },
+  { key: "hormone", name: "Hormones", tells: "The hormones behind periods, fertility, energy and mood." },
+  { key: "urine", name: "Urine", tells: "Early signs of infection, kidney trouble or sugar leaking into urine." },
+  { key: "marker", name: "Cancer marker", tells: "A screening marker. A high value only means a doctor should look further – it can't diagnose or rule out cancer by itself." },
+  { key: "metal", name: "Heavy metals", tells: "Lead, mercury, arsenic and other metals that can build up from water, food, cosmetics or work, and quietly affect energy, nerves and kidneys." },
+  { key: "infection", name: "Infections", tells: "Infections that can stay silent for a long time." },
+  { key: "lab", name: "Other checks", tells: "More markers your doctor can use to complete the picture." },
+];
+const CAT_AREA = { "Diabetes": "sugar", "Heart & lipids": "heart", "Inflammation": "heart", "Liver": "liver", "Kidney": "kidney", "Thyroid": "thyroid",
+  "Vitamins & minerals": "vitamin", "Blood count": "blood", "Electrolytes": "salts", "Hormones": "hormone", "Fertility": "hormone", "Urine": "urine",
+  "Cancer markers": "marker", "Toxic elements": "metal", "Infection": "infection", "Pregnancy": "hormone", "Allergy": "lab", "Other": "" };
+function bodyArea(l) {
+  const t = `${l.name || ""} ${l.code || ""}`.toLowerCase();
+  // the test's own name wins over a loose category (e.g. "Average Blood Glucose" filed under Other)
+  if (/glucose|sugar|hba1c|insulin|homa|fbs|\babg\b|metabolic/.test(t)) return "sugar";
+  if (/electrolyte|sodium|potassium|chloride/.test(t)) return "salts";
+  if (/urine/.test(t) && !/microalb/.test(t)) return "urine";
+  if (/folate|folic|ferritin|iron/.test(t)) return "vitamin";
+  if (/\bft3\b|\bft4\b/.test(t)) return "thyroid";
+  const c = CAT_AREA[l.category]; if (c) return c;
+  const k = iconKey(l.category, t);
+  return { thyroid: "thyroid", hormone: "hormone", sugar: "sugar", liver: "liver", kidney: "kidney", heart: "heart", vitamin: "vitamin", blood: "blood",
+    infection: "infection", marker: "marker", urine: "urine" }[k] || (/\b(ag|al|as|ba|be|bi|cd|co|cr|cs|hg|mn|mo|ni|pb|sb|se|sn|sr|tl|u|v)\b/.test(t) ? "metal" : "lab");
+}
+// short lab codes and element symbols get their everyday name next to them
+const PLAIN = { ag: "Silver", al: "Aluminium", as: "Arsenic", ba: "Barium", be: "Beryllium", bi: "Bismuth", cd: "Cadmium", co: "Cobalt", cr: "Chromium",
+  cs: "Caesium", hg: "Mercury", mn: "Manganese", mo: "Molybdenum", ni: "Nickel", pb: "Lead", sb: "Antimony", se: "Selenium", sn: "Tin", sr: "Strontium",
+  tl: "Thallium", u: "Uranium", v: "Vanadium", fbs: "Fasting sugar", abg: "Average blood glucose", cbc: "Complete blood count", lft: "Liver function",
+  kft: "Kidney function", tsh: "Thyroid stimulating hormone", ft3: "Free T3", ft4: "Free T4", cea: "Carcinoembryonic antigen", ppbs: "Sugar after meal" };
+const chipName = (l) => { const n = String(l.name || "").replace(/\s+/g, " ").trim(); const plain = PLAIN[n.toLowerCase()];
+  if (plain) return `${plain} (${n})`; return n.length && n.length <= 30 ? n : (l.code || n); };
+// the layout used when it reads better than the hand-made list: 10+ linked tests, or a page list that misses some of them
+export function useBodyLayout(p, linked) {
+  if (!linked || !linked.length) return false;
+  const listed = (p.tests && p.tests.groups || []).reduce((n, g) => n + (g.items || []).length, 0);
+  return linked.length >= 10 || listed < linked.length;
+}
+function bodyTestsHTML(p, linked) {
+  const by = new Map();
+  for (const l of linked) { const k = bodyArea(l); if (!by.has(k)) by.set(k, []); by.get(k).push(l); }
+  const areas = BODY_AREAS.filter((a) => by.has(a.key));
+  const n = linked.length;
+  const colors = [["#f3f9fd", "#1f6977"], ["#fdf2ee", "#b23f28"]];
+  return `<section id="tests" style="padding: 88px 24px">
+<div style="max-width: 1200px; margin: 0 auto">
+${kicker((p.tests && p.tests.kicker) || "What's included")}
+<h2 style="margin: 8px 0 12px; ${H2}">${n} test${n === 1 ? "" : "s"}. What we check in your body.</h2>
+<p style="margin: 0 0 36px; max-width: 720px; color: #3b4a68">One blood and urine sample at home covers all of these. Each box says, in plain words, what that part of the report tells you.</p>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px">
+${areas.map((a, i) => { const [bg, c] = colors[i % 2]; const items = by.get(a.key);
+  return `<div style="background: ${bg}; border-radius: 22px; padding: 26px 28px">
+<div style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px"><svg aria-hidden="true" viewBox="0 0 24 24" style="width: 40px; height: 34px; flex: none" fill="none" stroke="${c}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[a.key === "metal" ? "lab" : a.key === "salts" ? "blood" : a.key] || ICON_PATHS.lab}</svg>
+<h3 style="margin: 0; font-family: Archivo, sans-serif; font-weight: 800; font-size: 20px; color: ${c}">${esc(a.name)} <span style="font-weight: 600; font-size: 15px; color: #5a6880">· ${items.length} test${items.length === 1 ? "" : "s"}</span></h3></div>
+<p style="margin: 0 0 14px; font-size: 15.5px; line-height: 1.5; color: #1b2a4e"><strong>What it tells you:</strong> ${esc(a.tells)}</p>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">${items.map((l) => `<span title="${esc(l.name || l.code)}" style="background: #fff; border: 1px solid rgba(27,42,78,.12); border-radius: 999px; padding: 5px 12px; font-size: 13.5px; color: #1b2a4e">${esc(chipName(l))}</span>`).join("")}</div>
+</div>`; }).join("\n")}
+</div>
+</div>
+</section>`;
+}
+
 function testsHTML(p, linked, pkg) {
+  // no tests linked in Admin → Tests yet: fall back to the package's own "Tests included" list
+  const all = linked && linked.length ? linked : testList(pkg || {}).map((name) => ({ name }));
+  if (useBodyLayout(p, all)) return bodyTestsHTML(p, all);
   const t = enrichTests(p.tests, linked, pkg || {});
   if (!t.groups.length) return "";
   const colors = [["#f3f9fd", "#1f6977"], ["#fdf2ee", "#b23f28"]];
