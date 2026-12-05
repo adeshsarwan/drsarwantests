@@ -66,6 +66,41 @@ function isBookable(date, slot, now = nowUtc()) {
   return slotStartUtc(date, slot).getTime() - now.getTime() >= MIN_LEAD_MIN * 60000;
 }
 function isoNow() { return new Date().toISOString(); }
+
+// ---- website booking requests: the patient picks a date and a time of day; our operator fixes the exact 30-min slot on the call ----
+export const PARTS = {
+  morning: { label: "Morning", range: "7 – 10 AM", from: "07:00", to: "10:00" },
+  midday: { label: "Late morning", range: "10 AM – 1 PM", from: "10:00", to: "13:00" },
+  afternoon: { label: "Afternoon", range: "1 – 6 PM", from: "13:00", to: "18:00" },
+};
+const partSlots = (k) => SLOTS.filter((s) => s >= PARTS[k].from && s < PARTS[k].to);
+// When our team can call: 10 AM – 7 PM every day except Saturday (IST). A request's time must leave them CONFIRM_LEAD_MIN
+// after they are next on duty, so nobody gets a 7 AM visit booked at 8 PM that no one could confirm.
+const OPS_OPEN = "10:00", OPS_CLOSE = "19:00", OPS_CLOSED_DAYS = [6], CONFIRM_LEAD_MIN = 120;
+const istDay = (date) => new Date(date + "T00:00:00Z").getUTCDay(); // 0 Sun … 6 Sat
+function nextOpsUtc(now = nowUtc()) {
+  const today = istParts(now).date;
+  for (let i = 0; i < 8; i++) {
+    const d = addDays(today, i);
+    if (OPS_CLOSED_DAYS.includes(istDay(d))) continue;
+    const open = slotStartUtc(d, OPS_OPEN), close = slotStartUtc(d, OPS_CLOSE);
+    if (now < open) return open;
+    if (now < close) return now;
+  }
+  return now;
+}
+function opsNextLabel(now = nowUtc()) {
+  const n = nextOpsUtc(now);
+  if (n.getTime() === now.getTime()) return "shortly";
+  const d = istParts(n).date, today = istParts(now).date;
+  return `after 10 AM ${d === today ? "today" : d === addDays(today, 1) ? "tomorrow" : prettyDate(d).split(",")[0]}`;
+}
+// the slots of this part of the day the team can still confirm in time (first one is stored until the exact time is set)
+function requestSlots(date, part, now = nowUtc()) {
+  if (!PARTS[part]) return [];
+  const earliest = nextOpsUtc(now).getTime() + CONFIRM_LEAD_MIN * 60000;
+  return partSlots(part).filter((s) => isBookable(date, s, now) && slotStartUtc(date, s).getTime() >= earliest);
+}
 function prettyDate(d) {
   return new Date(d + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
@@ -352,7 +387,7 @@ const NEW_COLS = { city: "TEXT", state: "TEXT", vial_no: "TEXT", collected_at: "
   report_token: "TEXT", report_at: "TEXT", completed_at: "TEXT", fee_due: "INTEGER", fee_paid_at: "TEXT", missed_slot: "TEXT", package_id: "INTEGER", package_name: "TEXT",
   centre_id: "INTEGER", patient_id: "INTEGER", consent_at: "TEXT", centre_status: "TEXT", centre_status_at: "TEXT", collector_info: "TEXT",
   resched_req: "TEXT", resched_at: "TEXT", resched_date: "TEXT", resched_slot: "TEXT",
-  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT", request_at: "TEXT" };
+  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT", request_at: "TEXT", pref_time: "TEXT" };
 function ensureSchema(env) {
   // Each request runs the (idempotent) setup itself until one finishes. Sharing one promise across requests
   // breaks in Workers: if the request that started it ends first, everyone else waiting gets
@@ -397,6 +432,8 @@ async function runSetup(env) {
       if (!have.size) for (const [c, t] of Object.entries(NEW_COLS)) {
         try { await env.DB.prepare(`ALTER TABLE bookings ADD COLUMN ${c} ${t}`).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
       }
+      // Dec 2026: the payment-link message got new wording (UPI QR or card); an old saved copy of the earlier text would hide it
+      await env.DB.prepare("UPDATE msg_templates SET body=NULL WHERE key='paylink' AND body LIKE '%upload the payment screenshot%'").run().catch(() => {});
       await seedPackages(env);
       await seedPages(env);
       await migrateTestsAndReports(env);
@@ -473,6 +510,9 @@ async function getConfig(env, url) {
     visitFee: visitFee(env),
     centerPhone: String(env.CENTER_WHATSAPP || "8368143677").replace(/\D/g, "").slice(-10),
     dates,
+    parts: Object.entries(PARTS).map(([key, p]) => ({ key, label: p.label, range: p.range })),
+    reqDays: (() => { const out = []; for (let i = 0; i <= BOOK_DAYS_AHEAD; i++) { const d = addDays(today, i); const ps = Object.keys(PARTS).filter((k) => requestSlots(d, k).length); if (ps.length) out.push({ date: d, parts: ps }); } return out; })(),
+    opsNext: opsNextLabel(),
   });
 }
 
@@ -483,7 +523,7 @@ async function createBooking(env, req) {
   const name = clean(b.name, 80), address = clean(b.address, 300), pincode = clean(b.pincode, 6);
   const city = clean(b.city, 60), state = clean(b.state, 40);
   const phone = normPhone(b.phone), date = clean(b.date, 10), slot = clean(b.slot, 5);
-  if (b.request === true) return createRequest(env, req, b, { name, phone, pincode, city, state, date, slot });
+  if (b.request === true) return createRequest(env, req, b, { name, phone, pincode, city, state, date, slot, part: clean(b.part, 12) });
   if (name.length < 2) return bad("Please enter the patient's name.");
   if (!phone) return bad("Please enter a valid 10-digit mobile number.");
   if (address.length < 8) return bad("Please enter the full address for sample collection.");
@@ -527,7 +567,11 @@ async function createRequest(env, req, b, f) {
   if (f.name.length < 2) return bad("Please enter the patient's name.");
   if (!f.phone) return bad("Please enter a valid 10-digit mobile number.");
   if (!/^\d{6}$/.test(f.pincode)) return bad("Please enter a valid 6-digit pincode.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || !isBookable(f.date, f.slot)) return bad("That slot is no longer available. Please pick another.", 409);
+  if (f.part) { // date + time of day (exact slot fixed by our team on the call)
+    const ok = /^\d{4}-\d{2}-\d{2}$/.test(f.date) ? requestSlots(f.date, f.part) : [];
+    if (!ok.length) return bad("Sorry, that time isn't available any more. Please pick another.", 409);
+    f.slot = ok[0];
+  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || !isBookable(f.date, f.slot)) return bad("That slot is no longer available. Please pick another.", 409);
   if (b.consent !== true) return bad("Please tick the box so we can contact you on WhatsApp.");
   await expireHolds(env);
   const room = await slotRoom(env, f.date, f.slot, f.city);
@@ -535,18 +579,19 @@ async function createRequest(env, req, b, f) {
   const pkg = testPrice(env, (await packageById(env, b.package_id)) || (await defaultPackage(env)));
   const price = pkg ? pkg.price : amount(env);
   const id = "DSL-" + randId(6), token = randId(24, "abcdefghijklmnopqrstuvwxyz0123456789"), now = isoNow();
-  const expires = slotStartUtc(f.date, f.slot).toISOString();
+  const expires = slotStartUtc(f.date, f.part ? PARTS[f.part].to : f.slot).toISOString();
   await env.DB.prepare(
-    `INSERT INTO bookings (id, token, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, source, created_at, expires_at, updated_at, package_id, package_name, request_at)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, NULL, ?10, ?11, 'pending', ?12, ?13, ?14, ?13, ?15, ?16, ?13)`
+    `INSERT INTO bookings (id, token, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, source, created_at, expires_at, updated_at, package_id, package_name, request_at, pref_time)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, NULL, ?10, ?11, 'pending', ?12, ?13, ?14, ?13, ?15, ?16, ?13, ?17)`
   ).bind(id, token, f.date, f.slot, f.name, f.phone, f.pincode, f.city || null, f.state || null, clean(b.notes, 300) || null,
-    price, clean(b.source, 300), now, expires, pkg ? pkg.id : null, pkg ? pkg.name : null).run();
+    price, clean(b.source, 300), now, expires, pkg ? pkg.id : null, pkg ? pkg.name : null, f.part || null).run();
   if (pkg) await env.DB.prepare("INSERT INTO booking_tests (booking_id, package_id, name, price, margin) VALUES (?1, ?2, ?3, ?4, ?5)")
     .bind(id, pkg.id, pkg.name, pkg.price, pkg.margin).run();
   await linkPatient(env, id, f.name, f.phone, null, now);
   await logAct(env, id, "Website", "system", "Booking request (no payment yet) – call the patient to confirm, add the address and send the payment link.");
   later(req, waEvent(env, "request", id));
-  return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: slotLabel(f.slot), amount: price, testName: pkg ? pkg.name : "" }, 201);
+  return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: f.part ? `${PARTS[f.part].label} (${PARTS[f.part].range})` : slotLabel(f.slot),
+    amount: price, testName: pkg ? pkg.name : "", opsNext: opsNextLabel() }, 201);
 }
 
 // The payment page behind the WhatsApp payment link (?pay=ID&t=TOKEN): what to pay and how.
@@ -605,6 +650,7 @@ async function submitPayment(env, req, id, ctx) {
     if (/UNIQUE/i.test(String(e))) return slotTaken(row);
     throw e;
   }
+  later(req, waEvent(env, "payment_web", id));
   return json({ ok: true, status: "payment_submitted", id, date: row.date, dateLabel: prettyDate(row.date), slotLabel: slotLabel(row.slot) });
 }
 
@@ -960,7 +1006,7 @@ async function adminList(env, url, staff) {
   const { results } = await env.DB.prepare(
     `SELECT id, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, utr, token, source, created_at, paid_at, updated_at, pay_method,
        package_id, package_name, vial_no, collected_at, report_name, report_size, report_token, report_at, completed_at, fee_due, fee_paid_at, missed_slot,
-       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, request_at, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
+       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, request_at, pref_time, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
        EXISTS(SELECT 1 FROM payment_proofs p WHERE p.booking_id = bookings.id) AS has_proof,
        (SELECT group_concat(kind || '@' || at, ',') FROM msg_log l WHERE l.booking_id = bookings.id) AS msgs,
        (SELECT group_concat(kind || ':' || id, ',') FROM wa_outbox o WHERE o.booking_id = bookings.id AND o.status = 'failed') AS failed,
@@ -1033,7 +1079,7 @@ async function adminCreate(env, req) {
     if (centreId) await assignCentre(env, id, centreId); else await autoAssign(env, id);
     later(req, centreJob(env, req, id, "confirmed"));
   } else {
-    if (centreId) await assignCentre(env, id, centreId);
+    // not paid yet: the centre is chosen once the payment is confirmed
     // not paid yet → payment link; paid but not verified → payment reminder (sent now, so the form can say what happened)
     const kind = status === "pending" ? "paylink" : "pay";
     msg = { kind, ...(await sendKind(env, req, id, kind)) };
@@ -1096,7 +1142,7 @@ async function adminMove(env, req, id) {
   }
   const paid = ["payment_submitted", "confirmed", "no_show"].includes(row.status);
   await env.DB.batch([
-    env.DB.prepare("UPDATE bookings SET resched_req=NULL, resched_at=NULL, resched_date=NULL, resched_slot=NULL" + (paid ? ", centre_status=NULL, collector_info=NULL" : "") + " WHERE id=?1").bind(id),
+    env.DB.prepare("UPDATE bookings SET pref_time=NULL, resched_req=NULL, resched_at=NULL, resched_date=NULL, resched_slot=NULL" + (paid ? ", centre_status=NULL, collector_info=NULL" : "") + " WHERE id=?1").bind(id),
     env.DB.prepare(`DELETE FROM msg_log WHERE booking_id=?1 AND kind IN ('reminder','done:reminder'${paid ? ",'center','done:center','done:centre_ok','collector','done:collector'" : ""})`).bind(id),
   ]);
   if (paid) later(req, waEvent(env, "moved", id));
@@ -1117,6 +1163,7 @@ async function adminSetStatus(env, req, id) {
   const row = await env.DB.prepare("SELECT * FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
   if (!row) return bad("Booking not found", 404);
   if (HOLDING.includes(status) && String(row.address || "").trim().length < 4) return bad("Add the collection address first (Complete details).", 409);
+  if (status === "confirmed" && row.pref_time) return bad("Set the exact visit time first (Reschedule → pick the 30-minute slot agreed with the patient).", 409);
   const now = isoNow();
   const set = { status, updated_at: now };
   if (status === "collected") {
@@ -1995,6 +2042,7 @@ async function adminAssignCentre(env, req, id) {
   const cur = await env.DB.prepare("SELECT centre_id, status, vial_reported, address FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
   if (!cur) return bad("Booking not found", 404);
   if (cid && String(cur.address || "").trim().length < 4) return bad("Add the collection address first (Complete details), then choose the centre.", 409);
+  if (cid && ["pending", "expired", "payment_submitted"].includes(cur.status)) return bad("Confirm the payment first – the collection centre is chosen only after that.", 409);
   if (cur.centre_id && (cur.vial_reported || ["collected", "report_ready", "completed"].includes(cur.status)))
     return bad("The sample is already collected, so the collection centre can't be changed.", 409);
   await assignCentre(env, id, cid);
@@ -3089,8 +3137,9 @@ async function waEvent(env, ev, id, extra = {}) {
   } else if (ev === "moved") { // new date/time set by our team: patient told, centre gets the job again to accept the new time
     await deliver(env, b, "moved", { S, T });
     if (b.centre_id) await deliver(env, b, "center", { S, T });
-  } else if (ev === "request") await team(`New booking request from the website: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${slotLabel(b.slot)}, PIN ${b.pincode}. Please call to confirm, add the address and send the payment link.`);
+  } else if (ev === "request") await team(`New booking request from the website: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time].label.toLowerCase() + " (" + PARTS[b.pref_time].range + ")" : slotLabel(b.slot)}, PIN ${b.pincode}. Please call to fix the exact time, add the address and send the payment link.`);
   else if (ev === "resched_req") await team(`Reschedule request: ${b.resched_req || "the patient wants another time"} – please handle it on the dashboard`); else if (ev === "payment") await team("Payment screenshot received on WhatsApp – please verify");
+  else if (ev === "payment_web") await team(`UPI payment screenshot uploaded for ${b.id} (${b.name}, ₹${b.amount}). Check the money has arrived, then Confirm payment and choose the collection centre.`);
 }
 
 // Every evening (cron): reminders for tomorrow's visits.
@@ -4860,6 +4909,14 @@ export default {
       if ((tm || p === "/" || p === "/sitemap.xml") && req.method === "GET" && env.DB) {
         try {
           await ensureSchema(env);
+          // the WhatsApp payment link (/?pay=ID&t=TOKEN) needs a page with the booking box: the booking's own package page
+          if (p === "/" && /^DSL-[A-Z0-9]{6}$/.test(url.searchParams.get("pay") || "")) {
+            const bk = await env.DB.prepare("SELECT p.slug FROM bookings b JOIN packages p ON p.id = b.package_id WHERE b.id=?1 AND p.page_live=1 AND p.active=1 AND p.slug IS NOT NULL").bind(url.searchParams.get("pay")).first();
+            const to = new URL(`/package/${bk ? bk.slug : "female-fertility"}`, url.origin);
+            to.searchParams.set("pay", url.searchParams.get("pay")); to.searchParams.set("t", url.searchParams.get("t") || "");
+            to.hash = "book";
+            return Response.redirect(to.toString(), 302);
+          }
           if (p === "/") return withGtag(env, await homePage(env, await homeContent(env), false));
           if (p === "/sitemap.xml") return await sitemap(env);
           const res = await sitePage(env, req, url, tm[1]);
