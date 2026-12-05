@@ -352,7 +352,7 @@ const NEW_COLS = { city: "TEXT", state: "TEXT", vial_no: "TEXT", collected_at: "
   report_token: "TEXT", report_at: "TEXT", completed_at: "TEXT", fee_due: "INTEGER", fee_paid_at: "TEXT", missed_slot: "TEXT", package_id: "INTEGER", package_name: "TEXT",
   centre_id: "INTEGER", patient_id: "INTEGER", consent_at: "TEXT", centre_status: "TEXT", centre_status_at: "TEXT", collector_info: "TEXT",
   resched_req: "TEXT", resched_at: "TEXT", resched_date: "TEXT", resched_slot: "TEXT",
-  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT" };
+  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT", request_at: "TEXT" };
 function ensureSchema(env) {
   // Each request runs the (idempotent) setup itself until one finishes. Sharing one promise across requests
   // breaks in Workers: if the request that started it ends first, everyone else waiting gets
@@ -483,6 +483,7 @@ async function createBooking(env, req) {
   const name = clean(b.name, 80), address = clean(b.address, 300), pincode = clean(b.pincode, 6);
   const city = clean(b.city, 60), state = clean(b.state, 40);
   const phone = normPhone(b.phone), date = clean(b.date, 10), slot = clean(b.slot, 5);
+  if (b.request === true) return createRequest(env, req, b, { name, phone, pincode, city, state, date, slot });
   if (name.length < 2) return bad("Please enter the patient's name.");
   if (!phone) return bad("Please enter a valid 10-digit mobile number.");
   if (address.length < 8) return bad("Please enter the full address for sample collection.");
@@ -516,6 +517,36 @@ async function createBooking(env, req) {
   await linkPatient(env, id, name, phone, dob, b.consent === true ? now : null);
   return json({ id, token, date, dateLabel: prettyDate(date), slot, slotLabel: slotLabel(slot), amount: price, testName: pkg ? pkg.name : "", expiresAt: expires,
     upiId: env.UPI_ID || "", upiName: env.UPI_NAME || "Dr. Sarwan Diagnostic Labs", upiQr: env.UPI_QR_STRING || "" }, 201);
+}
+
+// Booking request from the website (Dec 2026): only a slot + name, phone and pincode, no payment now.
+// The booking waits as "pending" with request_at set; it doesn't expire until its slot has passed. Our operator calls /
+// WhatsApps the patient, completes the address and date of birth in Admin, sends the payment link, and once the payment
+// is in (online: automatic; UPI to us: "Mark paid") chooses the collection centre as usual.
+async function createRequest(env, req, b, f) {
+  if (f.name.length < 2) return bad("Please enter the patient's name.");
+  if (!f.phone) return bad("Please enter a valid 10-digit mobile number.");
+  if (!/^\d{6}$/.test(f.pincode)) return bad("Please enter a valid 6-digit pincode.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || !isBookable(f.date, f.slot)) return bad("That slot is no longer available. Please pick another.", 409);
+  if (b.consent !== true) return bad("Please tick the box so we can contact you on WhatsApp.");
+  await expireHolds(env);
+  const room = await slotRoom(env, f.date, f.slot, f.city);
+  if (!room.ok) return bad("Sorry, " + room.msg, 409);
+  const pkg = testPrice(env, (await packageById(env, b.package_id)) || (await defaultPackage(env)));
+  const price = pkg ? pkg.price : amount(env);
+  const id = "DSL-" + randId(6), token = randId(24, "abcdefghijklmnopqrstuvwxyz0123456789"), now = isoNow();
+  const expires = slotStartUtc(f.date, f.slot).toISOString();
+  await env.DB.prepare(
+    `INSERT INTO bookings (id, token, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, source, created_at, expires_at, updated_at, package_id, package_name, request_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, NULL, ?10, ?11, 'pending', ?12, ?13, ?14, ?13, ?15, ?16, ?13)`
+  ).bind(id, token, f.date, f.slot, f.name, f.phone, f.pincode, f.city || null, f.state || null, clean(b.notes, 300) || null,
+    price, clean(b.source, 300), now, expires, pkg ? pkg.id : null, pkg ? pkg.name : null).run();
+  if (pkg) await env.DB.prepare("INSERT INTO booking_tests (booking_id, package_id, name, price, margin) VALUES (?1, ?2, ?3, ?4, ?5)")
+    .bind(id, pkg.id, pkg.name, pkg.price, pkg.margin).run();
+  await linkPatient(env, id, f.name, f.phone, null, now);
+  await logAct(env, id, "Website", "system", "Booking request (no payment yet) – call the patient to confirm, add the address and send the payment link.");
+  later(req, waEvent(env, "request", id));
+  return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: slotLabel(f.slot), amount: price, testName: pkg ? pkg.name : "" }, 201);
 }
 
 // The payment page behind the WhatsApp payment link (?pay=ID&t=TOKEN): what to pay and how.
@@ -648,7 +679,8 @@ async function checkout(env, req, url, id) {
   await env.DB.batch([
     env.DB.prepare("INSERT INTO payments (booking_id, gateway, request_id, amount, status, back, created_at, updated_at) VALUES (?1, 'instamojo', ?2, ?3, 'created', ?4, ?5, ?5)").bind(id, pr.id, row.amount, back, now),
     // a fresh 2-hour window while the patient pays; still not holding anything until the payment is confirmed
-    env.DB.prepare("UPDATE bookings SET status='pending', pay_method='instamojo', expires_at=?1, updated_at=?2 WHERE id=?3").bind(new Date(Date.now() + HOLD_MIN * 60000).toISOString(), now, id),
+    // (a website request keeps its own, longer window: until its slot)
+    env.DB.prepare("UPDATE bookings SET status='pending', pay_method='instamojo', expires_at=MAX(COALESCE(expires_at, ''), ?1), updated_at=?2 WHERE id=?3").bind(new Date(Date.now() + HOLD_MIN * 60000).toISOString(), now, id),
   ]);
   return json({ ok: true, url: pr.url });
 }
@@ -928,13 +960,13 @@ async function adminList(env, url, staff) {
   const { results } = await env.DB.prepare(
     `SELECT id, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, utr, token, source, created_at, paid_at, updated_at, pay_method,
        package_id, package_name, vial_no, collected_at, report_name, report_size, report_token, report_at, completed_at, fee_due, fee_paid_at, missed_slot,
-       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
+       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, request_at, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
        EXISTS(SELECT 1 FROM payment_proofs p WHERE p.booking_id = bookings.id) AS has_proof,
        (SELECT group_concat(kind || '@' || at, ',') FROM msg_log l WHERE l.booking_id = bookings.id) AS msgs,
        (SELECT group_concat(kind || ':' || id, ',') FROM wa_outbox o WHERE o.booking_id = bookings.id AND o.status = 'failed') AS failed,
        (SELECT COUNT(*) FROM report_files f WHERE f.booking_id = bookings.id AND f.review IN ('pending','held')) AS rev_n
      FROM bookings WHERE date BETWEEN ?1 AND ?2 ${includeInactive ? "" : "AND status NOT IN ('expired')"}
-       AND NOT (status IN ('pending','expired') AND COALESCE(pay_method,'')='instamojo' AND COALESCE(source,'')!='admin')
+       AND NOT (status IN ('pending','expired') AND COALESCE(pay_method,'')='instamojo' AND COALESCE(source,'')!='admin' AND request_at IS NULL)
      ORDER BY date, slot, created_at`
   ).bind(from, to).all();
   const [{ results: tests }, { results: files }] = await Promise.all([
@@ -1084,6 +1116,7 @@ async function adminSetStatus(env, req, id) {
   if (!ADMIN_SETTABLE.includes(status)) return bad("Invalid status");
   const row = await env.DB.prepare("SELECT * FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
   if (!row) return bad("Booking not found", 404);
+  if (HOLDING.includes(status) && String(row.address || "").trim().length < 4) return bad("Add the collection address first (Complete details).", 409);
   const now = isoNow();
   const set = { status, updated_at: now };
   if (status === "collected") {
@@ -1131,6 +1164,27 @@ async function adminSetStatus(env, req, id) {
     later(req, waEvent(env, "confirmed", id));
   }
   if (status === "collected" && row.status === "confirmed") later(req, waEvent(env, "collected", id));
+  return json({ ok: true });
+}
+
+// Admin → booking → "Complete details": what the short website request didn't ask (address, date of birth…).
+async function adminDetails(env, req, id) {
+  const b = await req.json().catch(() => ({}));
+  const row = await env.DB.prepare("SELECT * FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
+  if (!row) return bad("Booking not found", 404);
+  const name = clean(b.name ?? row.name, 80), address = clean(b.address ?? row.address, 300), pincode = clean(b.pincode ?? row.pincode, 6);
+  const city = clean(b.city ?? row.city, 60), state = clean(b.state ?? row.state, 40);
+  if (name.length < 2) return bad("Enter the patient's name.");
+  if (address.length < 4) return bad("Enter the collection address.");
+  if (!/^\d{6}$/.test(pincode)) return bad("Enter a valid 6-digit pincode.");
+  if (city.length < 2 || state.length < 2) return bad("Enter the city and state.");
+  const dob = b.dob ? cleanDob(b.dob) : null;
+  if (b.dob && !dob) return bad("Enter a valid date of birth.");
+  await env.DB.prepare("UPDATE bookings SET name=?1, address=?2, pincode=?3, city=?4, state=?5, cycle=?6, notes=?7, updated_at=?8 WHERE id=?9")
+    .bind(name, address, pincode, city, state, clean(b.cycle ?? row.cycle, 60) || null, clean(b.notes ?? row.notes, 300) || null, isoNow(), id).run();
+  await linkPatient(env, id, name, row.phone, dob, null);
+  const st = STAFF.get(req) || {};
+  await logAct(env, id, st.name || "Admin", st.role || "admin", "Details completed (address" + (dob ? ", date of birth" : "") + ")");
   return json({ ok: true });
 }
 
@@ -1938,8 +1992,9 @@ async function adminAssignCentre(env, req, id) {
     if (!c) return bad("Centre not found", 404);
     if (!c.active) return bad("That centre is switched off. Turn it on in the Centres tab first.", 409);
   }
-  const cur = await env.DB.prepare("SELECT centre_id, status, vial_reported FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
+  const cur = await env.DB.prepare("SELECT centre_id, status, vial_reported, address FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
   if (!cur) return bad("Booking not found", 404);
+  if (cid && String(cur.address || "").trim().length < 4) return bad("Add the collection address first (Complete details), then choose the centre.", 409);
   if (cur.centre_id && (cur.vial_reported || ["collected", "report_ready", "completed"].includes(cur.status)))
     return bad("The sample is already collected, so the collection centre can't be changed.", 409);
   await assignCentre(env, id, cid);
@@ -2099,7 +2154,7 @@ const OPERATOR_OK = [
   ["POST", /^\/api\/admin\/bookings$/],
   ["GET", /^\/api\/admin\/lookup$/],
   ["GET", /^\/api\/admin\/bookings\/DSL-[A-Z0-9]{6}\/(screenshot|reports?|activity)$/],
-  ["POST", /^\/api\/admin\/bookings\/DSL-[A-Z0-9]{6}\/(move|reports?|tests|sent|status|centre|send|resched|cancel-centre)$/], // vial changes: admin only
+  ["POST", /^\/api\/admin\/bookings\/DSL-[A-Z0-9]{6}\/(move|reports?|tests|sent|status|centre|send|resched|cancel-centre|details)$/], // vial changes: admin only
   ["GET", /^\/api\/admin\/reports\/\d{1,9}$/],
   ["GET", /^\/api\/admin\/review$/],
   ["POST", /^\/api\/admin\/review\/\d{1,9}$/],
@@ -3034,7 +3089,8 @@ async function waEvent(env, ev, id, extra = {}) {
   } else if (ev === "moved") { // new date/time set by our team: patient told, centre gets the job again to accept the new time
     await deliver(env, b, "moved", { S, T });
     if (b.centre_id) await deliver(env, b, "center", { S, T });
-  } else if (ev === "resched_req") await team(`Reschedule request: ${b.resched_req || "the patient wants another time"} – please handle it on the dashboard`); else if (ev === "payment") await team("Payment screenshot received on WhatsApp – please verify");
+  } else if (ev === "request") await team(`New booking request from the website: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${slotLabel(b.slot)}, PIN ${b.pincode}. Please call to confirm, add the address and send the payment link.`);
+  else if (ev === "resched_req") await team(`Reschedule request: ${b.resched_req || "the patient wants another time"} – please handle it on the dashboard`); else if (ev === "payment") await team("Payment screenshot received on WhatsApp – please verify");
 }
 
 // Every evening (cron): reminders for tomorrow's visits.
@@ -4574,6 +4630,7 @@ async function auditApi(env, req, am, b, res) {
   else if (action === "reports" || action === "report") what = "Report uploaded";
   else if (action === "resched") what = "Reschedule request dismissed";
   else if (action === "cancel-centre") what = "Job cancelled at the centre";
+  else if (action === "details") return; // logged by adminDetails itself
   else what = action;
   await logAct(env, id, st.name || "Admin", st.role || null, what);
 }
@@ -4704,6 +4761,8 @@ export default {
           if (m && req.method === "POST") return adminSetStatus(env, req, m[1]);
           m = p.match(/^\/api\/admin\/bookings\/(DSL-[A-Z0-9]{6})\/centre$/);
           if (m && req.method === "POST") return adminAssignCentre(env, req, m[1]);
+          m = p.match(/^\/api\/admin\/bookings\/(DSL-[A-Z0-9]{6})\/details$/);
+          if (m && req.method === "POST") return adminDetails(env, req, m[1]);
           m = p.match(/^\/api\/admin\/bookings\/(DSL-[A-Z0-9]{6})\/send$/);
           if (m && req.method === "POST") return adminSend(env, req, m[1]);
           m = p.match(/^\/api\/admin\/bookings\/(DSL-[A-Z0-9]{6})\/activity$/);

@@ -288,7 +288,7 @@ details[open] .faq-plus{transform:rotate(45deg)}
 
 <div data-step="1">
 <div id="bk-reslot" hidden role="alert" style="background: #fff1ec; border: 1.5px solid #f2b8a6; border-radius: 14px; padding: 12px 14px; margin-bottom: 16px"><b style="display: block; color: #a33a1f; font-family: Archivo, sans-serif; font-size: 16px">That slot was just taken</b><span id="bk-reslot-text" style="display: block; font-size: 14.5px; margin-top: 4px; color: #4a2a20"></span><span style="display: block; font-size: 14px; margin-top: 6px; font-weight: 700; color: #17694a">✓ Your payment is saved. Pick any free slot below, with no need to pay again.</span></div>
-<p class="bk-kicker" id="bk-step1-kicker">Step 1 of 3 · Choose your collection slot</p>
+<p class="bk-kicker" id="bk-step1-kicker">Step 1 of 2 · Choose your collection slot</p>
 <h3 class="bk-h">Pick a date</h3>
 <div id="bk-dates" class="bk-chips" role="group" aria-label="Collection date"><span class="bk-muted">Loading dates…</span></div>
 <h3 class="bk-h" style="margin-top: 22px">Pick a 30-minute slot <span class="bk-muted" data-pk="slot-hint" style="font-weight: 500; font-size: 14px">(7 AM – 6 PM · fasting: pick a morning slot)</span></h3>
@@ -297,29 +297,39 @@ details[open] .faq-plus{transform:rotate(45deg)}
 </div>
 
 <form data-step="2" hidden id="bk-form" novalidate>
-<p class="bk-kicker">Step 2 of 3 · Your details</p>
+<p class="bk-kicker">Step 2 of 2 · Your details</p>
 <div class="bk-picked"><span id="bk-picked-text"></span> <button type="button" class="bk-link" data-go="1">Change</button></div>
 <div class="bk-grid">
 <div class="bk-field"><label for="bk-name">Patient's full name</label><input id="bk-name" name="name" autocomplete="name" required></div>
 <div class="bk-field"><label for="bk-phone">Mobile number (WhatsApp)</label><input id="bk-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel" required placeholder="10-digit mobile"></div>
+<div class="bk-field"><label for="bk-pin">Pincode (for home collection)</label><input id="bk-pin" name="pincode" inputmode="numeric" maxlength="6" autocomplete="postal-code" required><span id="bk-pin-msg" class="bk-muted" style="font-size: 12.5px"></span></div>
+<div class="bk-more" hidden>
 <div class="bk-field bk-wide"><label for="bk-house">House / flat no., building</label><input id="bk-house" name="house" autocomplete="address-line1" required placeholder="e.g. Flat 302, Sunrise Apartments"></div>
 <div class="bk-field bk-wide bk-ac"><label for="bk-area">Street, area / locality</label><input id="bk-area" name="area" autocomplete="off" required placeholder="Start typing your area" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bk-ac-list"><ul id="bk-ac-list" class="bk-ac-list" role="listbox" hidden></ul><span id="bk-ac-note" class="bk-muted" style="font-size: 12.5px" hidden>Suggestions by Google</span></div>
-<div class="bk-field"><label for="bk-pin">Pincode</label><input id="bk-pin" name="pincode" inputmode="numeric" maxlength="6" autocomplete="postal-code" required><span id="bk-pin-msg" class="bk-muted" style="font-size: 12.5px"></span></div>
 <div class="bk-field"><label for="bk-city">City / town</label><input id="bk-city" name="city" autocomplete="address-level2" required></div>
 <div class="bk-field"><label for="bk-state">State</label><input id="bk-state" name="state" autocomplete="address-level1" required list="bk-states"><datalist id="bk-states"><option>Andaman and Nicobar Islands</option><option>Andhra Pradesh</option><option>Arunachal Pradesh</option><option>Assam</option><option>Bihar</option><option>Chandigarh</option><option>Chhattisgarh</option><option>Dadra and Nagar Haveli and Daman and Diu</option><option>Delhi</option><option>Goa</option><option>Gujarat</option><option>Haryana</option><option>Himachal Pradesh</option><option>Jammu and Kashmir</option><option>Jharkhand</option><option>Karnataka</option><option>Kerala</option><option>Ladakh</option><option>Lakshadweep</option><option>Madhya Pradesh</option><option>Maharashtra</option><option>Manipur</option><option>Meghalaya</option><option>Mizoram</option><option>Nagaland</option><option>Odisha</option><option>Puducherry</option><option>Punjab</option><option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option><option>Telangana</option><option>Tripura</option><option>Uttar Pradesh</option><option>Uttarakhand</option><option>West Bengal</option></datalist></div>
 <div class="bk-field"><label for="bk-cycle">Where are you in your cycle?</label><select id="bk-cycle" name="cycle"><option>Day 2–5 of my period</option><option>Another day of my cycle</option><option>My cycles are irregular</option><option>I'm on hormonal contraception</option><option>Not applicable</option></select></div>
 <div class="bk-field"><label for="bk-dob">Patient's date of birth</label><input id="bk-dob" name="dob" type="date" required autocomplete="bday" min="1900-01-01"><span class="bk-muted" style="font-size: 12.5px">You'll use it to open your reports online</span></div>
 <div class="bk-field bk-wide"><label for="bk-notes">Anything we should know? (optional)</label><input id="bk-notes" name="notes" placeholder="e.g. gate code, preferred contact time"></div>
-<label class="bk-field bk-wide" for="bk-consent" style="flex-direction: row; display: flex; gap: 10px; align-items: flex-start; font-weight: 500; font-size: 14.5px"><input id="bk-consent" name="consent" type="checkbox" value="1" required style="width: 20px; height: 20px; min-height: 0; margin-top: 2px; flex: none"><span>I agree to get booking updates and my reports from Dr. Sarwan Diagnostic Labs on WhatsApp.</span></label>
+</div>
+<label class="bk-field bk-wide" for="bk-consent" style="flex-direction: row; display: flex; gap: 10px; align-items: flex-start; font-weight: 500; font-size: 14.5px"><input id="bk-consent" name="consent" type="checkbox" value="1" required style="width: 20px; height: 20px; min-height: 0; margin-top: 2px; flex: none"><span>Contact me on WhatsApp about this booking and send my reports there.</span></label>
 <div aria-hidden="true" style="position: absolute; left: -9999px"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
 </div>
 <p id="bk-err2" class="bk-err" role="alert"></p>
-<button type="submit" class="bk-btn" id="bk-continue">Continue to payment · Rs. <span class="bk-amt">1899</span></button>
-<p class="bk-note" id="bk-form-note">Your slot is confirmed as soon as you pay and upload the payment screenshot.</p>
+<button type="submit" class="bk-btn" id="bk-continue">Book my slot · pay later</button>
+<p class="bk-note" id="bk-form-note"><b>No payment now.</b> Our team will WhatsApp you to confirm your booking and your address, then send a secure payment link (UPI, cards, net banking).</p>
 </form>
 
+<div data-step="req" hidden>
+<p class="bk-kicker">Booking request received ✓</p>
+<h3 class="bk-h" style="margin-top: 6px">Thank you, <span id="bk-req-name"></span>!</h3>
+<div class="bk-picked"><span id="bk-req-ref"></span></div>
+<p style="margin: 14px 0 0; font-size: 16px; line-height: 1.5">Our team will WhatsApp you on <b id="bk-req-phone"></b> shortly to confirm your booking and your address. You pay <b>Rs. <span class="bk-amt">1899</span></b> only after that, through a secure payment link.</p>
+<p class="bk-note">Questions? Call <a href="tel:8368143677">8368143677</a> or WhatsApp <a href="https://wa.me/919818028755">98180 28755</a>.</p>
+</div>
+
 <div data-step="pay" hidden>
-<p class="bk-kicker">Step 3 of 3 · Pay online</p>
+<p class="bk-kicker">Payment · pay online</p>
 <div class="bk-picked"><span id="bk-pay-ref"></span></div>
 <p style="margin: 0; font-family: Anton, sans-serif; font-size: 40px; line-height: 1">Rs. <span class="bk-amt">1899</span></p>
 <p id="bk-pay-status" style="margin: 10px 0 0; color: #3b4a68; font-size: 15.5px">Taking you to our secure payment page (UPI, cards, net banking, wallets)…</p>
@@ -329,7 +339,7 @@ details[open] .faq-plus{transform:rotate(45deg)}
 </div>
 
 <div data-step="3" hidden>
-<p class="bk-kicker">Step 3 of 3 · Pay by UPI</p>
+<p class="bk-kicker">Payment · pay by UPI</p>
 <div class="bk-picked"><span id="bk-ref"></span></div>
 <div class="bk-pay">
 <div id="bk-qr" class="bk-qr" role="img" aria-label="Dr. Sarwan Diagnostic Labs Paytm UPI QR code"></div>
