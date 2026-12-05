@@ -47,11 +47,14 @@
     expired: { label: 'Expired (unpaid)', fg: '#5a6880', bg: '#f1f3f5', stripe: '#b8c1cc', tag: 'Expired' },
     blocked: { label: 'Blocked', fg: '#ffffff', bg: '#2b2f36', stripe: '#2b2f36', tag: 'Blocked' },
     request: { label: 'New request – call', fg: '#0b5c8a', bg: '#dff0fb', stripe: '#2b8fd6', tag: 'New request' },
+    not_converted: { label: 'Not converted', fg: '#5a6880', bg: '#f1f3f5', stripe: '#b8c1cc', tag: 'Not converted' },
   };
   // website booking request (slot + name, phone, pincode; no payment yet): call, complete the address, send the payment link
-  const isReq = (b) => !!(b && b.request_at) && ['pending', 'expired'].includes(b.status);
+  // …or someone who started paying online on the website and didn't finish (their hold ran out) – also someone to call
+  const triedOnline = (b) => !!b && !b.request_at && b.pay_method === 'instamojo' && (b.source || '') !== 'admin' && b.status === 'expired';
+  const isReq = (b) => !!b && (!!b.request_at || triedOnline(b)) && ['pending', 'expired'].includes(b.status);
   const needsAddr = (b) => String((b && b.address) || '').trim().length < 4;
-  const stKey = (b) => (isReq(b) && b.status === 'pending' ? 'request' : b.status);
+  const stKey = (b) => (isReq(b) ? 'request' : b.status);
   const stOf = (b) => ST[stKey(b)] || ST[b.status];
   // a website request gives a time of day; the exact 30-min slot is set by our team (Reschedule) on the call
   const PARTS = { morning: ['Morning', '7 – 10 AM'], midday: ['Late morning', '10 AM – 1 PM'], afternoon: ['Afternoon', '1 – 6 PM'] };
@@ -62,7 +65,7 @@
   const PAID = ['payment_submitted', 'confirmed', 'collected', 'report_ready', 'completed', 'no_show'];
   const MOVABLE = ['pending', 'payment_submitted', 'confirmed', 'expired', 'no_show'];
   const CANCELLABLE = ['pending', 'payment_submitted', 'confirmed', 'expired', 'no_show'];
-  const live = (b) => !['cancelled', 'expired'].includes(b.status);
+  const live = (b) => !['cancelled', 'expired', 'not_converted'].includes(b.status) || isReq(b);
   const revenue = (list) => list.reduce((a, b) => a + (PAID.includes(b.status) ? b.amount || 0 : 0) + (b.fee_paid_at ? b.fee_due || 0 : 0), 0);
 
   function srcLabel(src) {
@@ -523,12 +526,16 @@ ${histHTML(b.id)}</div>`;
     if (b.status === 'confirmed' && !b.vial_reported) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="no_show">Reached – patient not available</button>`);
     if (b.status === 'cancelled' && hasPaidProof(b)) f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="confirmed">Restore &amp; confirm</button>`);
     if (!['cancelled', 'blocked', 'completed'].includes(b.status)) f.push(`<button class="btn ${needsAddr(b) ? 'blue' : 'ghost'}" data-act="details" data-id="${b.id}">${needsAddr(b) ? 'Complete details' : 'Edit details'}</button>`);
-    if (isReq(b) && b.status === 'pending' && !needsAddr(b) && !prefOf(b)) f.push(`<button class="btn ghost" data-act="markpaid" data-id="${b.id}" title="Payment received directly (UPI to our number) – confirms the booking">Mark paid</button>`);
+    if (isReq(b) && !needsAddr(b) && !prefOf(b)) f.push(`<button class="btn ghost" data-act="markpaid" data-id="${b.id}" title="Payment received directly (UPI to our number) – confirms the booking">Mark paid</button>`);
     if (b.status === 'payment_submitted') f.push(`<button class="btn blue" data-act="markpaid" data-id="${b.id}" title="Check the money has arrived first">Confirm payment</button>`);
-    if (CANCELLABLE.includes(b.status)) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="cancelled">Cancel &amp; free slot</button>`);
+    if (['pending', 'expired'].includes(b.status) && !hasPaidProof(b)) f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="not_converted" title="Called, but they won't book now – kept in the records, hidden from the lists">Not converted</button>`);
+    if (b.status === 'not_converted') f.push(`<button class="btn blue" data-act="status" data-id="${b.id}" data-st="pending">Reopen request</button>`);
+    if (CANCELLABLE.includes(b.status) && !(isReq(b) && !hasPaidProof(b))) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="cancelled">Cancel &amp; free slot</button>`);
     if (!isOp()) f.push(`<button class="btn ghost" data-act="del-booking" data-id="${b.id}" title="For test or fake bookings only – removes everything about it">Delete permanently</button>`);
     const payNote = b.pay_method === 'instamojo' && (b.status === 'payment_submitted' || PAID.includes(b.status)) ? `Paid online (Instamojo)${b.utr ? ' · payment ' + b.utr : ''}`
       : b.status === 'payment_submitted' ? 'Paid · choose a centre to confirm'
+      : b.status === 'not_converted' ? `Not converted${b.lost_reason ? ' · ' + esc(b.lost_reason) : ''}`
+      : triedOnline(b) && !hasPaidProof(b) ? 'Started paying online on the website but didn\'t finish · call the patient'
       : isReq(b) && !hasPaidProof(b) ? `Booking request from the website · not paid yet${needsAddr(b) ? ' · address missing' : ''}`
       : ['pending', 'expired'].includes(b.status) ? (hasPaidProof(b) ? 'Screenshot uploaded · slot not held' : 'Not paid yet · slot not reserved')
       : PAID.includes(b.status) ? 'Payment verified' : '—';
@@ -624,7 +631,7 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
       ...(isOp() ? [] : [[money(revenue(list)), 'Total price'],
       [money(paid.reduce((a, b) => a + marginOf(b), 0) + list.reduce((a, b) => a + (b.fee_paid_at ? b.fee_due || 0 : 0), 0)), 'Total margin']]),
       [list.filter((b) => b.status === 'no_show').length, 'Patient not available', 'no_show', 'red'],
-      [list.filter((b) => isReq(b) && b.status === 'pending').length, 'New requests to call', 'request', 'blue'],
+      [list.filter((b) => isReq(b)).length, 'New requests to call', 'request', 'blue'],
       [list.filter((b) => b.status === 'pending' && !isReq(b)).length, 'Unpaid bookings', 'pending', 'amber'],
     ].map(card).join('');
     const ver = data.bookings.filter((b) => b.status === 'payment_submitted' || (['pending', 'expired'].includes(b.status) && hasPaidProof(b) && b.date >= ist()));
@@ -637,12 +644,14 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
   function renderTable() {
     if (!data) return;
     const st = $('#fStatus').value, q = $('#fSearch').value.trim().toLowerCase();
-    let rows = data.bookings.filter((b) => b.status !== 'blocked' && (st === 'payment_submitted' || inPeriod(b)));
-    if (st === 'active') rows = rows.filter(live);
+    // "Not converted" bookings stay out of every view unless the toggle is on (or that status is picked)
+    const showLost = $('#fLost') && $('#fLost').checked;
+    let rows = data.bookings.filter((b) => b.status !== 'blocked' && (st === 'payment_submitted' || inPeriod(b)) && (b.status !== 'not_converted' || showLost || st === 'not_converted'));
+    if (st === 'active') rows = rows.filter((b) => live(b) || (showLost && b.status === 'not_converted'));
     else if (st === 'collected_any') rows = rows.filter((b) => AFTER_COLLECT.includes(b.status));
     else if (st === 'new') rows = rows.filter((b) => NEW_ST.includes(b.status));
-    else if (st === 'request') rows = rows.filter((b) => isReq(b) && b.status === 'pending');
-    else if (st !== 'all') rows = rows.filter((b) => b.status === st);
+    else if (st === 'request') rows = rows.filter((b) => isReq(b) || (showLost && b.status === 'not_converted'));
+    else if (st !== 'all') rows = rows.filter((b) => b.status === st || (showLost && b.status === 'not_converted'));
     if (q) rows = rows.filter((b) => [b.name, b.phone, b.address, b.city, b.state, b.pincode, b.id, b.utr, b.vial_no, testNames(b)].join(' ').toLowerCase().includes(q));
     rows.sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot));
     $('#tbody').innerHTML = rows.length ? rows.map((b) => {
@@ -662,6 +671,7 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
     $('#tblCount').textContent = `${rows.length} booking${rows.length === 1 ? '' : 's'} · ${fmtD(period.from)}${period.to !== period.from ? ' – ' + fmtD(period.to) : ''} · click a name for the steps & WhatsApp messages`;
   }
   $('#fStatus').onchange = renderTable;
+  $('#fLost').onchange = renderTable;
   $('#fSearch').oninput = renderTable;
   document.addEventListener('click', (e) => {
     const c = e.target.closest('[data-filt]'); if (!c) return;
@@ -961,9 +971,14 @@ ${stops.map((b, i) => `<tr><td>${i + 1}</td><td>${esc(slotLabel(b.slot))}</td><t
   async function setStatus(id, st, opts = {}) {
     const b0 = findB(id);
     if (st === 'cancelled' && !confirm('Cancel this booking and free the slot?')) return false;
+    if (st === 'not_converted') {
+      const why = prompt(`Mark ${b0 ? b0.name : 'this booking'} as not converted?\n\nThey stay in the records (hidden from the lists – turn on "Show not converted" to see them).\nWhy didn't they book? (optional – e.g. price, no answer, booked elsewhere)`, '');
+      if (why === null) return false;
+      opts.reason = why.trim();
+    }
     if (st === 'no_show' && !confirm(`Mark "Reached – patient not available"?\n\nA ${money(CFG.visitFee)} visit fee will be due before the patient can rebook.`)) return false;
     try {
-      await post(`/api/admin/bookings/${id}/status`, { status: st });
+      await post(`/api/admin/bookings/${id}/status`, opts.reason ? { status: st, reason: opts.reason } : { status: st });
       await refreshAll();
       const b = findB(id) || b0;
       const autoSend = isOp() || (WA && WA.auto);
@@ -1008,7 +1023,7 @@ ${stops.map((b, i) => `<tr><td>${i + 1}</td><td>${esc(slotLabel(b.slot))}</td><t
       await post(`/api/admin/bookings/${detCtx.id}/details`, body);
       $('#detDlg').close(); toast('Details saved ✓'); await refreshAll();
       const b = findB(detCtx.id);
-      if (b && isReq(b) && b.status === 'pending') openDetail(b.id);
+      if (b && isReq(b)) openDetail(b.id);
     } catch (err) { $('#detErr').textContent = err.message; }
   });
 
@@ -1957,7 +1972,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     if (!data) return { items: [], waitingVisit: 0, atLab: 0, unpaid: 0 };
     const items = []; let waitingVisit = 0, atLab = 0, unpaid = 0;
     for (const b of data.bookings) {
-      if (['cancelled', 'expired', 'blocked', 'completed', 'no_show'].includes(b.status)) continue;
+      if (['cancelled', 'blocked', 'completed', 'no_show', 'not_converted'].includes(b.status) || (b.status === 'expired' && !isReq(b))) continue;
       const { all, cur } = flow(b), sent = sentMap(b), reps = reportsOf(b);
       const idx = cur ? all.indexOf(cur) : -1;
       const base = { b, step: idx, all, cur };
@@ -1966,11 +1981,11 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
         items.push({ ...base, stage: 'resched', since: m, late: m > LATE_MIN.resched, note: b.resched_req, action: `<button type="button" class="btn sm" data-act="steps" data-id="${b.id}">Handle request</button>` });
         continue;
       }
-      if (isReq(b) && b.status === 'pending' && !hasPaidProof(b)) {
-        // website request: call the patient within 30 min; then it waits for payment after the link is sent
-        const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at);
+      if (isReq(b) && !hasPaidProof(b)) {
+        // website request (or an online payment left unfinished): call the patient within 30 min; then it waits for payment after the link is sent
+        const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at || b.created_at);
         items.push({ ...base, stage: 'request', since: m, late: !sentLink && m > LATE_MIN.request,
-          note: needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : prefOf(b) ? `Wants ${prefOf(b)[0].toLowerCase()} (${prefOf(b)[1]}) · set the exact time` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
+          note: triedOnline(b) && !sentLink ? `Tried to pay ₹${b.amount} online ${when(b.created_at)} but didn't finish · call +91 ${b.phone}` : needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : prefOf(b) ? `Wants ${prefOf(b)[0].toLowerCase()} (${prefOf(b)[1]}) · set the exact time` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
           action: cur ? cur.act : '' });
         continue;
       }

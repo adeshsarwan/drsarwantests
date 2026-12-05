@@ -232,6 +232,8 @@ const rs = (n) => `Rs. ${Number(n || 0) >= 10000 ? Number(n).toLocaleString("en-
 
 function heroHTML(p, pkg) {
   const h = p.hero;
+  // the MRP struck through next to our price, when the package has a higher MRP
+  const mrp = Number(pkg.mrp) > Number(pkg.price) ? Number(pkg.mrp) : 0;
   const head = esc(h.headline || pkg.name).replace(/\[(.+?)\]/g, '<span style="color: #d9533a">$1</span>');
   return `<section style="background: linear-gradient(100deg, #e6f5fd 0%, #c9e8f8 55%, #f59a3c 75%, #f28520 100%); overflow: hidden">
 <div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 32px">
@@ -241,15 +243,16 @@ ${h.kicker ? `<p style="margin: 0 0 14px; font-weight: 700; font-size: 14px; let
 ${h.subtitle ? `<p style="margin: 28px 0 0; font-size: clamp(19px, 2vw, 24px); line-height: 1.4; max-width: 560px">${esc(h.subtitle)}</p>` : ""}
 ${h.chips.length ? `<div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px">${h.chips.map((c) => `<span style="background: #ffffff; border-radius: 999px; padding: 7px 14px; font-weight: 600; font-size: 14px">${esc(c)}</span>`).join("")}</div>` : ""}
 <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-top: 32px">
-<a href="#book" style="background: #1f6977; color: #ffffff; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 800; font-size: 18px; padding: 16px 28px; border-radius: 999px; box-shadow: 0 6px 16px rgba(20,70,80,0.25)">${esc(h.cta || "Book Home Test")} · ${rs(pkg.price)}</a>
+<a href="#book" style="background: #1f6977; color: #ffffff; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 800; font-size: 18px; padding: 16px 28px; border-radius: 999px; box-shadow: 0 6px 16px rgba(20,70,80,0.25)">${esc(h.cta || "Book Home Test")} · ${mrp ? `<s style="font-weight: 600; opacity: 0.7">${rs(mrp)}</s> ` : ""}${rs(pkg.price)}</a>
 <a href="tel:8368143677" style="background: #ffffff; color: #1b2a4e; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 700; font-size: 18px; padding: 16px 26px; border-radius: 999px; border: 2px solid #1b2a4e">Call 8368143677</a>
 </div>
 </div>
 <div style="flex: 1 1 340px; min-width: 0; position: relative; display: flex; justify-content: center; align-items: flex-end; min-height: 460px">
 <img src="/assets/doctor.png" alt="Smiling woman doctor with arms crossed" style="height: 460px; width: auto; display: block; position: relative; z-index: 1">
 <div style="position: absolute; left: 0; bottom: 36px; z-index: 2; width: 200px; height: 200px; border-radius: 50%; background: radial-gradient(circle, #fffbe0 0%, #ffe574 40%, #ffc93a 64%, rgba(255,201,58,0) 72%); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-family: Anton, sans-serif; line-height: 1">
-${h.badge ? `<span style="font-size: 17px; color: #0b0b0b">${esc(h.badge)}</span>` : ""}
+${mrp ? `<span style="font-family: Archivo, sans-serif; font-weight: 700; font-size: 16px; color: #5a4a00"><s>MRP ${rs(mrp)}</s></span>` : h.badge ? `<span style="font-size: 17px; color: #0b0b0b">${esc(h.badge)}</span>` : ""}
 <span style="font-size: 46px; color: #0b0b0b">${rs(pkg.price)}</span>
+${mrp ? `<span style="font-family: Archivo, sans-serif; font-weight: 800; font-size: 14px; color: #b23f28; margin-top: 4px">Save ${rs(mrp - pkg.price)}</span>` : ""}
 </div>
 </div>
 </div>
