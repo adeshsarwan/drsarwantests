@@ -37,7 +37,7 @@
 
   const ST = {
     pending: { label: 'Awaiting payment', fg: '#8a5a00', bg: '#fff4d6', stripe: '#e9a23b', tag: 'Awaiting payment' },
-    payment_submitted: { label: 'Paid – choose centre', fg: '#a33a1f', bg: '#ffe3d9', stripe: '#e2603f', tag: 'Paid · choose centre' },
+    payment_submitted: { label: 'Paid – check & confirm', fg: '#a33a1f', bg: '#ffe3d9', stripe: '#e2603f', tag: 'Paid · confirm' },
     confirmed: { label: 'Confirmed', fg: '#17694a', bg: '#dff3ea', stripe: '#1f8a6a', tag: 'Confirmed' },
     collected: { label: 'Collected – report pending', fg: '#2a4a8a', bg: '#e6ecfb', stripe: '#4c6fd8', tag: 'Collected' },
     report_ready: { label: 'Report ready – send', fg: '#5b2d8a', bg: '#f1e8fb', stripe: '#8a55c9', tag: 'Report ready' },
@@ -53,6 +53,11 @@
   const needsAddr = (b) => String((b && b.address) || '').trim().length < 4;
   const stKey = (b) => (isReq(b) && b.status === 'pending' ? 'request' : b.status);
   const stOf = (b) => ST[stKey(b)] || ST[b.status];
+  // a website request gives a time of day; the exact 30-min slot is set by our team (Reschedule) on the call
+  const PARTS = { morning: ['Morning', '7 – 10 AM'], midday: ['Late morning', '10 AM – 1 PM'], afternoon: ['Afternoon', '1 – 6 PM'] };
+  const prefOf = (b) => (b && b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time] : null);
+  const whenOf = (b) => (prefOf(b) ? `${prefOf(b)[0]} (${prefOf(b)[1]}) · time to set` : slotLabel(b.slot));
+  const unpaidOf = (b) => ['pending', 'expired', 'payment_submitted'].includes(b.status);
   const OCCUPY = ['payment_submitted', 'confirmed', 'collected', 'report_ready', 'completed', 'no_show', 'blocked'];
   const PAID = ['payment_submitted', 'confirmed', 'collected', 'report_ready', 'completed', 'no_show'];
   const MOVABLE = ['pending', 'payment_submitted', 'confirmed', 'expired', 'no_show'];
@@ -228,11 +233,13 @@
     const accepted = b.centre_status === 'accepted' || !!sent.centre_ok;
     return [
       // payment is never confirmed by hand: online payments are checked with Instamojo, team bookings are already paid
-      { key: 'pay', label: needsAddr(b) && s !== 'cancelled' ? 'Call & complete details' : isReq(b) && unpaid ? 'Payment' : 'Centre assigned', done: paidLike && !!b.centre_id, at: b.paid_at, avail: true,
+      { key: 'pay', label: needsAddr(b) && s !== 'cancelled' ? 'Call & complete details' : prefOf(b) && s !== 'cancelled' ? 'Set exact time' : unpaid || s === 'payment_submitted' ? 'Payment' : 'Centre assigned', done: paidLike && !!b.centre_id, at: b.paid_at, avail: true,
         act: needsAddr(b) && s !== 'cancelled' ? btn('details', 'Complete details', 'blue')
+          : prefOf(b) && s !== 'cancelled' ? btn('move', 'Set exact time', 'blue')
           : isReq(b) && unpaid && !hasPaidProof(b) ? `<button type="button" class="btn wa sm" data-act="wa" data-kind="paylink" data-id="${b.id}">Send payment link</button>` + btn('markpaid', 'Mark paid', 'ghost')
           : unpaid && !hasPaidProof(b) ? `<button type="button" class="btn wa sm" data-act="wa" data-kind="pay" data-id="${b.id}">Payment reminder</button>`
-          : btn('assign-open', 'Assign centre') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : ''),
+          : unpaid || s === 'payment_submitted' ? btn('markpaid', 'Confirm payment', 'blue') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : '')
+          : btn('assign-open', 'Assign centre'),
         again: btn('assign-open', 'Change centre', 'ghost'),
         detail: b.centre_id && centreOf(b) ? `Centre: ${centreOf(b).name}` : b.centre_status === 'declined' ? 'The centre declined – assign another one' : b.centre_status === 'cancelled' ? 'Job cancelled at the centre – assign a centre' : '',
         autos: [['center', 'Job sent to the centre']] },
@@ -324,7 +331,7 @@
       return `<li class="stp ${cls}"><span class="n" aria-hidden="true">${st.done ? '✓' : i + 1}</span>
 <div class="t"><b>${esc(st.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}<ul class="aul">${autoLines(b, st)}</ul></div><div class="a">${acts}</div></li>`;
     }).join('');
-    return `<div class="dlg-h"><b>Steps · ${esc(b.name)}</b><div class="meta">${esc(b.id)} · ${fmtD(b.date)}, ${esc(slotLabel(b.slot))} · <span class="pill st-${stKey(b)}" style="margin:0">${stOf(b).label}</span></div></div>
+    return `<div class="dlg-h"><b>Steps · ${esc(b.name)}</b><div class="meta">${esc(b.id)} · ${fmtD(b.date)}, ${esc(whenOf(b))} · <span class="pill st-${stKey(b)}" style="margin:0">${stOf(b).label}</span></div></div>
 <div class="dlg-b">${reschedBox(b)}<p class="meta" style="margin:0 0 10px">Messages go out automatically from WhatsApp +91 98180 28755.${isOp() ? ' If one can’t be delivered, it’s passed to the admin.' : ''}</p><ol class="steps">${rows}</ol>
 ${histHTML(b.id)}</div>`;
   }
@@ -516,7 +523,8 @@ ${histHTML(b.id)}</div>`;
     if (b.status === 'confirmed' && !b.vial_reported) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="no_show">Reached – patient not available</button>`);
     if (b.status === 'cancelled' && hasPaidProof(b)) f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="confirmed">Restore &amp; confirm</button>`);
     if (!['cancelled', 'blocked', 'completed'].includes(b.status)) f.push(`<button class="btn ${needsAddr(b) ? 'blue' : 'ghost'}" data-act="details" data-id="${b.id}">${needsAddr(b) ? 'Complete details' : 'Edit details'}</button>`);
-    if (isReq(b) && b.status === 'pending' && !needsAddr(b)) f.push(`<button class="btn ghost" data-act="markpaid" data-id="${b.id}" title="Payment received directly (UPI to our number) – confirms the booking">Mark paid</button>`);
+    if (isReq(b) && b.status === 'pending' && !needsAddr(b) && !prefOf(b)) f.push(`<button class="btn ghost" data-act="markpaid" data-id="${b.id}" title="Payment received directly (UPI to our number) – confirms the booking">Mark paid</button>`);
+    if (b.status === 'payment_submitted') f.push(`<button class="btn blue" data-act="markpaid" data-id="${b.id}" title="Check the money has arrived first">Confirm payment</button>`);
     if (CANCELLABLE.includes(b.status)) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="cancelled">Cancel &amp; free slot</button>`);
     if (!isOp()) f.push(`<button class="btn ghost" data-act="del-booking" data-id="${b.id}" title="For test or fake bookings only – removes everything about it">Delete permanently</button>`);
     const payNote = b.pay_method === 'instamojo' && (b.status === 'payment_submitted' || PAID.includes(b.status)) ? `Paid online (Instamojo)${b.utr ? ' · payment ' + b.utr : ''}`
@@ -534,7 +542,7 @@ ${histHTML(b.id)}</div>`;
 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div style="min-width:0"><div class="dt-name">${esc(b.name)}</div><div class="meta" style="margin-top:2px">Ref ${esc(b.id)} · +91 ${esc(b.phone)}</div></div>
 <div class="dt-hr"><span class="pill st-${stKey(b)}" style="margin:0">${s.label}</span><span class="dt-ic"><button type="button" class="ic-loc${addrOpen.has(b.id) ? ' on' : ''}" data-addr="${esc(b.id)}" title="Address" aria-label="Show address"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg></button><a class="ic-call" href="tel:+91${esc(b.phone)}" title="Call +91 ${esc(b.phone)}" aria-label="Call"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></a>${isOp() ? '' : `<a class="ic-wa" href="#" data-act="wa" data-kind="chat" data-id="${b.id}" title="WhatsApp" aria-label="WhatsApp"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.25-.12-1.47-.72-1.7-.8s-.39-.12-.56.12-.64.8-.78.97-.29.19-.54.06a6.7 6.7 0 0 1-3.3-2.9c-.25-.43.25-.4.71-1.33a.45.45 0 0 0-.02-.42c-.06-.12-.56-1.34-.76-1.84s-.4-.42-.56-.43h-.48a.92.92 0 0 0-.66.31 2.8 2.8 0 0 0-.87 2.07 4.8 4.8 0 0 0 1 2.56 11 11 0 0 0 4.2 3.7c1.56.67 2.17.73 2.95.62a2.5 2.5 0 0 0 1.66-1.17 2 2 0 0 0 .14-1.17c-.06-.1-.23-.17-.48-.29z"/></svg></a>`}</span></div></div>
 <div class="dt-tests"><ul class="tl">${t.map((x) => `<li><b>${esc(x.name)}</b><span>${money(x.price)}</span></li>`).join('') || '<li class="meta">No test recorded</li>'}</ul>${b.status !== 'cancelled' ? `<button type="button" class="btn ghost sm" data-act="tests-edit" data-id="${b.id}">Edit tests</button>` : ''}</div>
-<div class="dt-when"><span>${fmtD(b.date)} · ${esc(slotLabel(b.slot))}</span><span style="margin-left:auto">${resBtn}</span></div>
+<div class="dt-when"><span>${fmtD(b.date)} · ${esc(whenOf(b))}</span><span style="margin-left:auto">${resBtn}</span></div>
 ${needsAddr(b) ? `<div class="meta" style="margin-top:6px;color:#0b5c8a"><b>Address not given yet</b> · PIN ${esc(b.pincode)}${b.city ? ' · ' + esc(b.city) : ''}</div>` : ''}<div class="dt-addr"${addrOpen.has(b.id) ? '' : ' hidden'}><span>${esc(b.address)}<br><b>${esc(b.city || '')}</b>${b.state ? ', ' + esc(b.state) : ''} – ${esc(b.pincode)}</span><a href="${mapUrl(b)}" target="_blank" rel="noopener">Open in Maps ↗</a></div>
 </div>
 <div class="dt-b">
@@ -542,7 +550,7 @@ ${reschedBox(b)}
 ${b.status === 'no_show' ? `<div class="fee">Phlebotomist reached${b.missed_slot ? ` on ${fmtD(b.missed_slot.slice(0, 10))}, ${fmtT(slotMin(b.missed_slot.slice(11)))}` : ''} – patient not available. <b>${money(b.fee_due || CFG.visitFee)} visit fee</b> is due before rebooking.</div>` : ''}
 ${b.fee_paid_at ? `<div class="meta">Visit fee ${money(b.fee_due)} received ${when(b.fee_paid_at)} · rebooked</div>` : ''}
 <div class="pay"><div style="min-width:0;flex:1"><b>${money(b.amount)}</b><div class="meta">${payNote}${b.utr && b.pay_method !== 'instamojo' ? ` · UTR ${esc(b.utr)}` : ''}${t.some((x) => x.margin != null) ? ` · margin ${money(marginOf(b))}` : ''}</div></div>${PAID.includes(b.status) && b.token ? `<a class="btn ghost sm" href="/receipt/${encodeURIComponent(b.id)}?t=${encodeURIComponent(b.token)}" target="_blank" rel="noopener">Receipt</a>` : ''}${b.has_proof ? `<button type="button" class="btn ghost sm" data-act="shot" data-id="${b.id}">Screenshot</button>` : ''}</div>
-${b.status !== 'blocked' ? `<div class="dt-sec"><div class="dt-k" style="display:flex;justify-content:space-between;align-items:center">Collection centre<button type="button" class="btn ghost sm" data-act="assign-open" data-id="${b.id}"${locked && b.centre_id ? ` disabled title="${lockTip}"` : ''}>${b.centre_id ? 'Change' : 'Choose'}</button></div><div style="margin-top:2px">${centreOf(b) ? `<b>${esc(centreOf(b).name)}</b>${centrePhone(b) ? ` <span class="meta">· ${esc(centrePhone(b))}</span>` : ''}` : '<span class="meta">Not chosen yet</span>'}</div></div>` : ''}
+${b.status !== 'blocked' ? `<div class="dt-sec"><div class="dt-k" style="display:flex;justify-content:space-between;align-items:center">Collection centre<button type="button" class="btn ghost sm" data-act="assign-open" data-id="${b.id}"${locked && b.centre_id ? ` disabled title="${lockTip}"` : unpaidOf(b) ? ' disabled title="Confirm the payment first"' : ''}>${b.centre_id ? 'Change' : 'Choose'}</button></div><div style="margin-top:2px">${centreOf(b) ? `<b>${esc(centreOf(b).name)}</b>${centrePhone(b) ? ` <span class="meta">· ${esc(centrePhone(b))}</span>` : ''}` : `<span class="meta">${unpaidOf(b) ? 'Chosen after the payment is confirmed' : 'Not chosen yet'}</span>`}</div></div>` : ''}
 ${stepsCompact(b) ? `<div class="dt-sec"><div class="dt-k">Steps</div>${stepsCompact(b)}</div>` : ''}
 <div class="dt-sec"><div class="dt-k" style="display:flex;justify-content:space-between;align-items:center">Reports (${reps.length})${AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm" data-act="reports" data-id="${b.id}">${reps.length ? 'Manage / send' : 'Upload'}</button>` : ''}</div>
 ${reps.length ? `<ul class="rl">${reps.map((r) => `<li>📄 ${esc(r.name)} <span class="${r.sent_at ? 'm-ok' : 'meta'}">${r.sent_at ? 'sent ' + when(r.sent_at) : 'not sent'}</span></li>`).join('')}</ul>` : `<div class="meta">${AFTER_COLLECT.includes(b.status) ? 'No reports uploaded yet.' : 'Reports can be uploaded after the sample is collected.'}</div>`}</div>
@@ -641,7 +649,7 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
       const reps = reportsOf(b), nSent = reps.filter((r) => r.sent_at).length;
       const repBtn = AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm rep-b" data-act="reports" data-id="${b.id}">📄 ${reps.length ? `Reports (${nSent}/${reps.length} sent)` : 'Upload reports'}</button>` : '';
       return `<tr class="row" data-row="${b.id}">
-<td style="white-space:nowrap"><b>${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}</b><small>${esc(slotLabel(b.slot))}</small><small>${esc(b.id)}</small></td>
+<td style="white-space:nowrap"><b>${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}</b><small>${esc(whenOf(b))}</small><small>${esc(b.id)}</small></td>
 <td><button type="button" class="lnk" data-act="open" data-id="${b.id}">${esc(b.name)}</button>${testsOf(b).map((t) => `<span class="test-l">🧪 ${esc(t.name)}</span>`).join('')}${b.vial_no ? `<span class="vial">${esc(b.vial_no)}</span>` : vialWarn(b)}${repBtn}</td>
 <td style="white-space:nowrap"><a href="tel:+91${esc(b.phone)}">${esc(b.phone)}</a>${isOp() ? '' : `<small><a href="#" data-act="wa" data-kind="chat" data-id="${b.id}">WhatsApp</a></small>`}</td>
 <td class="addr">${esc(b.address)}<small>PIN ${esc(b.pincode)} · <a href="${mapUrl(b)}" target="_blank" rel="noopener">Map</a></small></td>
@@ -978,7 +986,7 @@ ${stops.map((b, i) => `<tr><td>${i + 1}</td><td>${esc(slotLabel(b.slot))}</td><t
   function openDetails(id) {
     const b = findB(id); if (!b) return;
     detCtx = { id };
-    $('#detSub').textContent = `${b.id} · ${fmtD(b.date)}, ${slotLabel(b.slot)} · +91 ${b.phone}`;
+    $('#detSub').textContent = `${b.id} · ${fmtD(b.date)}, ${whenOf(b)} · +91 ${b.phone}`;
     $('#detName').value = b.name || ''; $('#detAddr').value = b.address || ''; $('#detPin').value = b.pincode || '';
     $('#detCity').value = b.city || ''; $('#detState').value = b.state || ''; $('#detDob').value = b.dob || ''; $('#detNotes').value = b.notes || '';
     $('#detErr').textContent = '';
@@ -1932,7 +1940,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
   const OPS = [
     { key: 'request', tag: 'New', title: 'Booking requests', who: 'Website · call, add address, send payment link' },
     { key: 'resched', tag: 'Request', title: 'Reschedule requests', who: 'The patient asked · you decide' },
-    { key: 'pay', tag: 'Step 1', title: 'Assign centre', who: 'Paid bookings · you choose the centre' },
+    { key: 'pay', tag: 'Step 1', title: 'Confirm payment & centre', who: 'Check UPI payments · then choose the centre' },
     { key: 'centre', tag: 'Step 2', title: 'Centre confirmation', who: 'Centre taps Accept · you chase if late' },
     { key: 'collect', tag: 'Step 3', title: 'Vial submitted to lab', who: 'You confirm after the visit' },
     { key: 'send', tag: 'Step 4', title: 'Upload & send report', who: 'You check before it goes' },
@@ -1962,7 +1970,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
         // website request: call the patient within 30 min; then it waits for payment after the link is sent
         const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at);
         items.push({ ...base, stage: 'request', since: m, late: !sentLink && m > LATE_MIN.request,
-          note: needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
+          note: needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : prefOf(b) ? `Wants ${prefOf(b)[0].toLowerCase()} (${prefOf(b)[1]}) · set the exact time` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
           action: cur ? cur.act : '' });
         continue;
       }
@@ -1971,7 +1979,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
         const paidNow = PAID_LIKE.includes(b.status);
         const m = minsSince(paidNow ? (['declined', 'cancelled'].includes(b.centre_status) && b.centre_status_at ? b.centre_status_at : b.paid_at) : b.paid_at || b.updated_at || b.created_at);
         const late = m > LATE_MIN.assign;
-        items.push({ ...base, stage: 'pay', since: m, late, note: b.centre_status === 'declined' ? 'The centre declined – assign another' : b.centre_status === 'cancelled' ? 'Job cancelled at the centre – assign again' : `${b.pay_method === 'instamojo' ? 'Paid online' + (b.utr ? ' · ' + b.utr : '') : 'Paid'} · choose a collection centre`, action: cur.act });
+        items.push({ ...base, stage: 'pay', since: m, late, note: b.centre_status === 'declined' ? 'The centre declined – assign another' : b.centre_status === 'cancelled' ? 'Job cancelled at the centre – assign again' : b.status === 'payment_submitted' || ['pending', 'expired'].includes(b.status) ? 'UPI screenshot received · check the money arrived, then Confirm payment' : `${b.pay_method === 'instamojo' ? 'Paid online' + (b.utr ? ' · ' + b.utr : '') : 'Paid'} · choose a collection centre`, action: cur.act });
       } else if (idx === 1) {
         const m = minsSince(sent.center || b.paid_at);
         items.push({ ...base, stage: 'centre', since: m, late: m > LATE_MIN.centre, note: `${centreOf(b) ? centreOf(b).name : 'Centre'} · ${sent.center ? 'job sent ' + when(sent.center) : 'job not sent yet'}`, action: cur.act });
@@ -2023,7 +2031,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     const bars = (x) => [0, 1, 2, 3].map((i) => `<i class="${x.all[i].done ? 'd' : i === x.step ? (x.late && x.stage !== 'resched' ? 'l' : 'c') : ''}" title="${esc(x.all[i].label)}"></i>`).join('');
     $('#opsBody').innerHTML = list.length ? list.map((x) => { const b = x.b, o = OPS.find((k) => k.key === x.stage); return `<tr class="${x.late ? 'late' : ''}">
 <td><button type="button" class="lnk" data-act="open" data-id="${b.id}">${esc(b.name)}</button><small>${esc(b.id)}${testsOf(b).length ? ' · ' + esc(testNames(b)) : ''}</small></td>
-<td style="white-space:nowrap">${fmtD(b.date)}<small>${esc(slotLabel(b.slot))}</small></td>
+<td style="white-space:nowrap">${fmtD(b.date)}<small>${esc(whenOf(b))}</small></td>
 <td><b>${esc(o.title)}</b><small>${esc(x.note)}</small></td>
 <td class="age">${x.upcoming ? 'due' : ago(x.since)}</td>
 <td><span class="ops-bar" role="img" aria-label="${x.step >= 0 ? 'Step ' + (x.step + 1) + ' of 4' : ''}">${bars(x)}</span></td>
@@ -2457,7 +2465,7 @@ ${t.meta !== false ? `<button type="button" class="btn ghost sm" data-act="wa-su
     const a = el.dataset.act, id = el.dataset.id;
     if (a === 'status') setStatus(id, el.dataset.st);
     else if (a === 'details') openDetails(id);
-    else if (a === 'markpaid') { const b = findB(id); if (b && confirm(`Mark ${b.name}'s booking as paid?\n\nOnly do this after you have checked that ${money(b.amount)} has reached our account. The booking is then confirmed and goes to a collection centre.`)) setStatus(id, 'confirmed'); }
+    else if (a === 'markpaid') { const b = findB(id); if (b && confirm(`${b.status === 'payment_submitted' ? 'Confirm the payment for' : 'Mark as paid:'} ${b.name}, ${money(b.amount)}?\n\nOnly do this after you have checked that the money has reached our account. The booking is then confirmed and you choose the collection centre.`)) setStatus(id, 'confirmed'); }
     else if (a === 'shot') viewShot(id);
     else if (a === 'wa') sendWa(id, el.dataset.kind);
     else if (a === 'collect') openVial(id, false);

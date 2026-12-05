@@ -37,6 +37,10 @@ details[open] .faq-plus{transform:rotate(45deg)}
 .bk-slot:disabled{border-color:#e1e7ec;background:#f2f5f7;color:#a3afbd;text-decoration:line-through;cursor:not-allowed}
 .bk-picked{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#f3f9fd;border-radius:12px;padding:10px 14px;margin:6px 0 16px;font-weight:600;font-size:15px}
 .bk-link{background:none;border:0;padding:4px;color:#1f6977;font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.bk-parts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px}
+.bk-part{font:inherit;text-align:left;border:1.5px solid #c7d4de;background:#fff;color:#1b2a4e;border-radius:14px;padding:12px 14px;cursor:pointer;min-height:64px}
+.bk-part b{display:block;font-size:16px}.bk-part span{display:block;font-size:13.5px;color:#5a6880;margin-top:2px}
+.bk-part[aria-pressed="true"]{border-color:#1f6977;background:#e6f4f6}.bk-part:disabled{opacity:.45;cursor:not-allowed}
 .bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:14px}
 .bk-wide{grid-column:1/-1}
 .bk-field{display:flex;flex-direction:column;gap:6px}
@@ -288,12 +292,19 @@ details[open] .faq-plus{transform:rotate(45deg)}
 
 <div data-step="1">
 <div id="bk-reslot" hidden role="alert" style="background: #fff1ec; border: 1.5px solid #f2b8a6; border-radius: 14px; padding: 12px 14px; margin-bottom: 16px"><b style="display: block; color: #a33a1f; font-family: Archivo, sans-serif; font-size: 16px">That slot was just taken</b><span id="bk-reslot-text" style="display: block; font-size: 14.5px; margin-top: 4px; color: #4a2a20"></span><span style="display: block; font-size: 14px; margin-top: 6px; font-weight: 700; color: #17694a">✓ Your payment is saved. Pick any free slot below, with no need to pay again.</span></div>
-<p class="bk-kicker" id="bk-step1-kicker">Step 1 of 2 · Choose your collection slot</p>
+<p class="bk-kicker" id="bk-step1-kicker">Step 1 of 2 · When should we come?</p>
 <h3 class="bk-h">Pick a date</h3>
 <div id="bk-dates" class="bk-chips" role="group" aria-label="Collection date"><span class="bk-muted">Loading dates…</span></div>
+<div id="bk-partbox">
+<h3 class="bk-h" style="margin-top: 22px">Pick a time of day <span class="bk-muted" id="bk-part-hint" style="font-weight: 500; font-size: 14px"></span></h3>
+<div id="bk-parts" class="bk-parts" role="group" aria-label="Time of day"><span class="bk-muted">Choose a date first.</span></div>
+<p class="bk-note">Our team will call you to fix the exact time within this window.</p>
+</div>
+<div id="bk-slotbox" hidden>
 <h3 class="bk-h" style="margin-top: 22px">Pick a 30-minute slot <span class="bk-muted" data-pk="slot-hint" style="font-weight: 500; font-size: 14px">(7 AM – 6 PM · fasting: pick a morning slot)</span></h3>
 <div id="bk-slots" class="bk-slots" role="group" aria-label="Collection time slot"><span class="bk-muted">Choose a date first.</span></div>
 <p class="bk-note">Our phlebotomist comes to your home between 7 AM and 6 PM. Pick the time that suits you.</p>
+</div>
 </div>
 
 <form data-step="2" hidden id="bk-form" novalidate>
@@ -324,8 +335,18 @@ details[open] .faq-plus{transform:rotate(45deg)}
 <p class="bk-kicker">Booking request received ✓</p>
 <h3 class="bk-h" style="margin-top: 6px">Thank you, <span id="bk-req-name"></span>!</h3>
 <div class="bk-picked"><span id="bk-req-ref"></span></div>
-<p style="margin: 14px 0 0; font-size: 16px; line-height: 1.5">Our team will WhatsApp you on <b id="bk-req-phone"></b> shortly to confirm your booking and your address. You pay <b>Rs. <span class="bk-amt">1899</span></b> only after that, through a secure payment link.</p>
+<p style="margin: 14px 0 0; font-size: 16px; line-height: 1.5">Our team will call or WhatsApp you on <b id="bk-req-phone"></b> <span id="bk-req-when">shortly</span> to fix the exact time and confirm your address. You pay <b>Rs. <span class="bk-amt">1899</span></b> only after that, through a secure payment link.</p>
 <p class="bk-note">Questions? Call <a href="tel:8368143677">8368143677</a> or WhatsApp <a href="https://wa.me/919818028755">98180 28755</a>.</p>
+</div>
+
+<div data-step="paychoice" hidden>
+<p class="bk-kicker">Payment</p>
+<div class="bk-picked"><span id="bk-pc-ref"></span></div>
+<p style="margin: 0; font-family: Anton, sans-serif; font-size: 40px; line-height: 1">Rs. <span class="bk-amt">1899</span></p>
+<p style="margin: 10px 0 14px; color: #3b4a68; font-size: 15.5px">How would you like to pay?</p>
+<button type="button" class="bk-btn" id="bk-pc-upi">Pay by UPI · scan QR<small style="display: block; font-weight: 600; font-size: 13px; opacity: .9">GPay, PhonePe, Paytm or any UPI app</small></button>
+<button type="button" class="bk-btn" id="bk-pc-card" style="margin-top: 10px; background: #ffffff; color: #1f6977; border: 2px solid #1f6977">Pay by card / net banking</button>
+<p class="bk-note">Your visit is confirmed once we receive the payment.</p>
 </div>
 
 <div data-step="pay" hidden>

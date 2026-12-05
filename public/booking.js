@@ -74,20 +74,51 @@
     }
     root.querySelectorAll('.bk-amt').forEach((el) => (el.textContent = state.cfg.amount));
     if (state.cfg.mapsKey) initPlaces(state.cfg.mapsKey);
+    const fasting = /fast/i.test((state.cfg.test && state.cfg.test.prep) || '') && !/no fasting/i.test((state.cfg.test && state.cfg.test.prep) || '');
+    $('#bk-part-hint').textContent = fasting ? '(fasting test: please choose Morning)' : '';
+    if (!renderDates(state.cfg.reqDays ? 'part' : 'slot')) return;
+    if (params.get('pay_return')) return payReturn();
+    openPayLink();
+  }
+
+  // Date chips. 'part': a date + time of day (website booking request); 'slot': exact 30-min slots (only when moving a paid booking)
+  function renderDates(mode) {
     const box = $('#bk-dates');
+    const days = mode === 'part' ? state.cfg.reqDays.map((x) => x.date) : state.cfg.dates;
+    $('#bk-partbox').hidden = mode !== 'part'; $('#bk-slotbox').hidden = mode === 'part';
     box.innerHTML = '';
-    if (!state.cfg.dates.length) { box.innerHTML = '<span class="bk-muted">No dates open right now. Please call 8368143677.</span>'; return; }
-    state.cfg.dates.forEach((d, i) => {
+    if (!days.length) { box.innerHTML = '<span class="bk-muted">No dates open right now. Please call 8368143677.</span>'; return false; }
+    days.forEach((d) => {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'bk-chip'; b.dataset.date = d;
       b.innerHTML = `<span>${fmtDate(d, { weekday: 'short' })}</span><strong>${fmtDate(d, { day: 'numeric' })}</strong><span>${fmtDate(d, { month: 'short' })}</span>`;
       b.setAttribute('aria-pressed', 'false');
-      b.addEventListener('click', () => { funnel.started = true; once('bk_date'); pickDate(d); });
+      b.addEventListener('click', () => { funnel.started = true; once('bk_date'); (mode === 'part' ? pickDay : pickDate)(d); });
       box.appendChild(b);
     });
-    pickDate(state.cfg.dates[0]);
-    if (params.get('pay_return')) return payReturn();
-    openPayLink();
+    (mode === 'part' ? pickDay : pickDate)(days[0]);
+    return true;
+  }
+  function pickDay(d) {
+    state.date = d; state.part = null; state.slot = null;
+    root.querySelectorAll('.bk-chip').forEach((c) => c.setAttribute('aria-pressed', String(c.dataset.date === d)));
+    const day = state.cfg.reqDays.find((x) => x.date === d) || { parts: [] };
+    const box = $('#bk-parts'); box.innerHTML = '';
+    state.cfg.parts.forEach((p) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'bk-part'; b.disabled = !day.parts.includes(p.key);
+      b.innerHTML = `<b>${p.label}</b><span>${p.range}${b.disabled ? ' · not available' : ''}</span>`;
+      b.setAttribute('aria-pressed', 'false');
+      b.addEventListener('click', () => {
+        state.part = p.key; state.slot = p.key; state.slotLabel = `${p.label} (${p.range})`;
+        box.querySelectorAll('.bk-part').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+        $('#bk-picked-text').textContent = `${fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long' })} · ${p.label}, ${p.range}`;
+        funnel.started = true; once('bk_slot'); once('bk_form');
+        show(2);
+        setTimeout(() => $('#bk-name').focus(), 300);
+      });
+      box.appendChild(b);
+    });
   }
 
   // Payment link sent on WhatsApp by our team (?pay=ID&t=TOKEN): go straight to the payment step for that booking.
@@ -99,7 +130,9 @@
       state.booking = r;
       state.form = { name: r.name, phone: r.phone, address: r.address, city: r.city, state: r.state, pincode: r.pincode };
       root.querySelectorAll('.bk-amt').forEach((el) => (el.textContent = r.amount));
-      if (online()) goPay(); else startPayment();
+      // UPI by QR (no gateway fee) or card / net banking through Instamojo
+      if (online() && r.upiId) { $('#bk-pc-ref').innerHTML = `Ref <strong>${r.id}</strong> · ${r.dateLabel} · ${r.slotLabel}`; show('paychoice'); }
+      else if (online()) goPay(); else startPayment();
       root.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
       const n = document.createElement('p');
@@ -161,7 +194,8 @@
     if (!data.consent) return fail('tick', 'Please tick the box so our team can contact you on WhatsApp.', $('#bk-consent'));
     if (PREVIEW) { err.textContent = 'This is a preview – booking is switched off here.'; return; }
     const body = { request: true, name: data.name.trim(), phone: data.phone, pincode: data.pincode, city: data.city || '', state: data.state || '',
-      consent: true, website: data.website || '', date: state.date, slot: state.slot, source: source() };
+      consent: true, website: data.website || '', date: state.date, source: source() };
+    if (state.part) body.part = state.part; else body.slot = state.slot;
     if (state.cfg.test) body.package_id = state.cfg.test.id;
     btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Booking your slot…';
     try {
@@ -171,10 +205,11 @@
       $('#bk-req-name').textContent = body.name.split(' ')[0];
       $('#bk-req-ref').innerHTML = r.id ? `Ref <strong>${r.id}</strong> · ${r.dateLabel} · ${r.slotLabel}` : `${state.slotLabel}`;
       $('#bk-req-phone').textContent = '+91 ' + body.phone.replace(/\D/g, '').slice(-10);
+      $('#bk-req-when').textContent = r.opsNext || 'shortly';
       show('req');
     } catch (e) {
       fail('server', e.message);
-      if (e.status === 409) { pickDate(state.date); setTimeout(() => show(1), 1800); }
+      if (e.status === 409) { if (state.part) api('/api/config' + (PKG ? '?package=' + encodeURIComponent(PKG) : '')).then((c) => { state.cfg = c; renderDates('part'); }).catch(() => {}); else pickDate(state.date); setTimeout(() => show(1), 1800); }
     } finally { btn.disabled = false; btn.textContent = btn.dataset.t; }
   });
 
@@ -313,6 +348,8 @@
     }
   }
   $('#bk-pay-btn').addEventListener('click', () => state.booking && goPay());
+  $('#bk-pc-upi').addEventListener('click', () => state.booking && startPayment());
+  $('#bk-pc-card').addEventListener('click', () => state.booking && goPay());
 
   async function checkPaid(id, token, q, tries = 0) {
     $('#bk-pay-status').textContent = 'Checking your payment…';
@@ -355,7 +392,7 @@
     $('#bk-reslot').hidden = false;
     $('#bk-step1-kicker').textContent = 'Choose a new collection slot';
     show(1);
-    pickDate(state.date);
+    renderDates('slot');
   }
   async function moveBooking(d, s) {
     const b = state.booking;
