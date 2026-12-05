@@ -556,7 +556,8 @@ button.stat:hover{border-color:var(--teal);box-shadow:0 0 0 2px #d8ecef}
 .ops-attn.none{background:#e6f3f1;border-color:#b9ddd4;color:#17694a}.ops-attn.none .ops-attn-n{background:#1f8a6a}.ops-attn.none .ops-attn-t b{color:#17694a}
 .ops-card{display:flex;flex-direction:column;gap:12px}
 .ops-hd{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.ops-tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.ops-tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+@media (max-width:1050px){.ops-tiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .ops-tile{text-align:left;border:2px solid var(--line);background:#fff;border-radius:14px;padding:12px;cursor:pointer;color:var(--ink);display:flex;flex-direction:column;gap:3px;min-height:120px}
 .ops-tile.rq-t{background:#fffaf0;border-color:#f1d59b}
 .ops-tile.has-late{border-color:#f0b4ae}
