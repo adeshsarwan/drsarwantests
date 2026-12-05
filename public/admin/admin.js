@@ -1939,11 +1939,11 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
   // Each open booking sits in the step someone in our team has to act on; "late" = waiting longer than usual.
   const OPS = [
     { key: 'request', tag: 'New', title: 'Booking requests', who: 'Website · call, add address, send payment link' },
-    { key: 'resched', tag: 'Request', title: 'Reschedule requests', who: 'The patient asked · you decide' },
     { key: 'pay', tag: 'Step 1', title: 'Confirm payment & centre', who: 'Check UPI payments · then choose the centre' },
     { key: 'centre', tag: 'Step 2', title: 'Centre confirmation', who: 'Centre taps Accept · you chase if late' },
     { key: 'collect', tag: 'Step 3', title: 'Vial submitted to lab', who: 'You confirm after the visit' },
     { key: 'send', tag: 'Step 4', title: 'Upload & send report', who: 'You check before it goes' },
+    { key: 'resched', tag: 'Request', title: 'Reschedule requests', who: 'The patient asked · you decide' },
   ];
   const LATE_MIN = { request: 30, resched: 30, pay: 60, assign: 30, centre: 30, collect: 60, report_wait: 24 * 60, report_send: 120 };
   let opsView = 'late';
