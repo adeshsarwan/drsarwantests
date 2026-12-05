@@ -74,9 +74,8 @@ export const PARTS = {
   afternoon: { label: "Afternoon", range: "1 – 6 PM", from: "13:00", to: "18:00" },
 };
 const partSlots = (k) => SLOTS.filter((s) => s >= PARTS[k].from && s < PARTS[k].to);
-// When our team can call: 10 AM – 7 PM every day except Saturday (IST). A request's time must leave them CONFIRM_LEAD_MIN
-// after they are next on duty, so nobody gets a 7 AM visit booked at 8 PM that no one could confirm.
-const OPS_OPEN = "10:00", OPS_CLOSE = "19:00", OPS_CLOSED_DAYS = [6], CONFIRM_LEAD_MIN = 120;
+// When our team can call: 10 AM – 7 PM every day except Saturday (IST) – shown to the patient after a request.
+const OPS_OPEN = "10:00", OPS_CLOSE = "19:00", OPS_CLOSED_DAYS = [6];
 const istDay = (date) => new Date(date + "T00:00:00Z").getUTCDay(); // 0 Sun … 6 Sat
 function nextOpsUtc(now = nowUtc()) {
   const today = istParts(now).date;
@@ -95,11 +94,13 @@ function opsNextLabel(now = nowUtc()) {
   const d = istParts(n).date, today = istParts(now).date;
   return `after 10 AM ${d === today ? "today" : d === addDays(today, 1) ? "tomorrow" : prettyDate(d).split(",")[0]}`;
 }
-// the slots of this part of the day the team can still confirm in time (first one is stored until the exact time is set)
+// A request is only the patient's preference: any date and time of day that hasn't passed yet. The operator agrees the real
+// time on the call (team hours only decide when we say we'll call). The first slot is stored until the exact time is set.
 function requestSlots(date, part, now = nowUtc()) {
   if (!PARTS[part]) return [];
-  const earliest = nextOpsUtc(now).getTime() + CONFIRM_LEAD_MIN * 60000;
-  return partSlots(part).filter((s) => isBookable(date, s, now) && slotStartUtc(date, s).getTime() >= earliest);
+  const today = istParts(now).date;
+  if (date < today || date > addDays(today, BOOK_DAYS_AHEAD)) return [];
+  return partSlots(part).filter((s) => slotStartUtc(date, s).getTime() > now.getTime());
 }
 function prettyDate(d) {
   return new Date(d + "T00:00:00Z").toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
@@ -152,7 +153,7 @@ const cityKey = (c) => String(c || "").toLowerCase().replace(/[^a-z0-9]+/g, " ")
 // Is there room in this slot for one more booking in this city?
 async function slotRoom(env, date, slot, city, excludeId = "") {
   const { results } = await env.DB.prepare(
-    `SELECT id, city, status FROM bookings WHERE date=?1 AND slot=?2 AND status IN (${ACTIVE.map((_, i) => "?" + (i + 3)).join(",")})`
+    `SELECT id, city, status FROM bookings WHERE date=?1 AND slot=?2 AND pref_time IS NULL AND status IN (${ACTIVE.map((_, i) => "?" + (i + 3)).join(",")})`
   ).bind(date, slot, ...ACTIVE).all();
   if (results.some((r) => r.status === "blocked")) return { ok: false, blocked: true, msg: `${slotLabel(slot)} on ${prettyDate(date)} is closed for bookings.` };
   const cap = slotCapacity(env), key = cityKey(city);
@@ -423,7 +424,7 @@ async function runSetup(env) {
       }
       await env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q)));
       for (const [tbl, col] of [["wa_contacts", "opted_out"], ["wa_contacts", "read_at"], ["wa_contacts", "human_until"], ["wa_inbox", "dir"], ["wa_inbox", "by_who"],
-        ["msg_templates", "cur_name"], ["msg_templates", "nx_name"], ["msg_templates", "nx_id"], ["msg_templates", "nx_status"], ["msg_templates", "nx_body"], ["msg_templates", "nx_reason"],
+        ["msg_templates", "cur_name"], ["msg_templates", "nx_name"], ["msg_templates", "nx_id"], ["msg_templates", "nx_status"], ["msg_templates", "nx_body"], ["msg_templates", "nx_reason"], ["msg_templates", "wa_img"], ["msg_templates", "nx_img"],
         ["wa_inbox", "status"], ["wa_inbox", "media_id"], ["wa_inbox", "media_type"], ["wa_inbox", "media_name"], ["wa_contacts", "last_act"],
         ...REPORT_REVIEW_COLS.map((c) => ["report_files", c])]) {
         try { await env.DB.prepare(`ALTER TABLE ${tbl} ADD COLUMN ${col} TEXT`).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
@@ -433,7 +434,7 @@ async function runSetup(env) {
         try { await env.DB.prepare(`ALTER TABLE bookings ADD COLUMN ${c} ${t}`).run(); } catch (e) { if (!/duplicate column/i.test(String(e))) throw e; }
       }
       // Dec 2026: the payment-link message got new wording (UPI QR or card); an old saved copy of the earlier text would hide it
-      await env.DB.prepare("UPDATE msg_templates SET body=NULL WHERE key='paylink' AND body LIKE '%upload the payment screenshot%'").run().catch(() => {});
+      await env.DB.prepare("UPDATE msg_templates SET body=NULL WHERE key='paylink' AND (body LIKE '%upload the payment screenshot%' OR body LIKE '%scan our QR in GPay%')").run().catch(() => {});
       await seedPackages(env);
       await seedPages(env);
       await migrateTestsAndReports(env);
@@ -574,12 +575,13 @@ async function createRequest(env, req, b, f) {
   } else if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date) || !isBookable(f.date, f.slot)) return bad("That slot is no longer available. Please pick another.", 409);
   if (b.consent !== true) return bad("Please tick the box so we can contact you on WhatsApp.");
   await expireHolds(env);
-  const room = await slotRoom(env, f.date, f.slot, f.city);
-  if (!room.ok) return bad("Sorry, " + room.msg, 409);
+  if (!f.part) { const room = await slotRoom(env, f.date, f.slot, f.city); if (!room.ok) return bad("Sorry, " + room.msg, 409); }
   const pkg = testPrice(env, (await packageById(env, b.package_id)) || (await defaultPackage(env)));
   const price = pkg ? pkg.price : amount(env);
   const id = "DSL-" + randId(6), token = randId(24, "abcdefghijklmnopqrstuvwxyz0123456789"), now = isoNow();
-  const expires = slotStartUtc(f.date, f.part ? PARTS[f.part].to : f.slot).toISOString();
+  // a request stays open until the end of the day asked for, and at least a full working day after it came in
+  const expires = (f.part ? new Date(Math.max(slotStartUtc(addDays(f.date, 1), "00:00").getTime(), nextOpsUtc().getTime() + 24 * 3600000))
+    : slotStartUtc(f.date, f.slot)).toISOString();
   await env.DB.prepare(
     `INSERT INTO bookings (id, token, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, source, created_at, expires_at, updated_at, package_id, package_name, request_at, pref_time)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, NULL, ?10, ?11, 'pending', ?12, ?13, ?14, ?13, ?15, ?16, ?13, ?17)`
@@ -2998,6 +3000,20 @@ async function waSendFile(env, S, to, bytes, mime, filename, caption, meta) {
     ? waSend(env, S, to, { type: "document", document: { id: up.id, filename, ...cap } }, meta)
     : waSend(env, S, to, { type: "image", image: { id: up.id, ...cap } }, meta);
 }
+const QR_IMAGE_URL = "https://drsarwantests.com/upi-qr.png";
+// A picture header in a template needs a sample uploaded to Meta first (Resumable Upload API) – this returns its handle.
+async function qrHeaderHandle(env, S) {
+  const r = await env.ASSETS.fetch(new Request("https://assets.local/upi-qr.png"));
+  if (!r.ok) throw new WaError("The QR picture (upi-qr.png) is missing from the site", 404);
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const app = S.wa_app_id || env.WA_APP_ID || (await graph(env, S, "app")).id;
+  const ses = await graph(env, S, `${app}/uploads?file_name=upi-qr.png&file_length=${bytes.length}&file_type=image/png`, { method: "POST" });
+  const base = `${env.WA_GRAPH_URL || "https://graph.facebook.com"}/${S.wa_version || "v25.0"}`;
+  const up = await fetch(`${base}/${ses.id}`, { method: "POST", headers: { authorization: `OAuth ${env.WA_TOKEN}`, file_offset: "0" }, body: bytes });
+  const j = await up.json().catch(() => ({}));
+  if (!up.ok || !j.h) throw new WaError((j.error && j.error.message) || `Picture upload failed (${up.status})`, (j.error && j.error.code) || up.status);
+  return j.h;
+}
 const waSendPdf = (env, S, to, bytes, filename, meta) => waSendFile(env, S, to, bytes, "application/pdf", filename, "", meta);
 async function reportBytes(env, rid) {
   const { results } = await env.DB.prepare("SELECT data FROM report_parts WHERE report_id=?1 ORDER BY idx").bind(rid).all();
@@ -3010,7 +3026,8 @@ async function templates(env) {
   return M.TEMPLATES.map((t) => {
     const o = results.find((r) => r.key === t.key) || {};
     return { ...t, base_name: t.wa_name, wa_name: o.cur_name || t.wa_name, default_body: t.body, body: o.body || t.body, custom: !!o.body, wa_id: o.wa_id || null, wa_status: o.wa_status || null, wa_reason: o.wa_reason || null, wa_body: o.wa_body || null,
-      nx_name: o.nx_name || null, nx_id: o.nx_id || null, nx_status: o.nx_status || null, nx_body: o.nx_body || null, nx_reason: o.nx_reason || null };
+      nx_name: o.nx_name || null, nx_id: o.nx_id || null, nx_status: o.nx_status || null, nx_body: o.nx_body || null, nx_reason: o.nx_reason || null,
+      wa_img: o.wa_img === "1", nx_img: o.nx_img === "1" };
   });
 }
 async function bookingFull(env, id) {
@@ -3041,7 +3058,9 @@ async function chatOpen(env, phone) {
 async function sendOne(env, S, b, m, to) {
   const { t, v, text } = m;
   const btns = (t.buttons || []).map((x) => ({ id: `a:${x.id}:${b.id}`, title: x.text }));
+  const img = t.image === "qr" ? QR_IMAGE_URL : null; // our UPI QR goes with the payment link, so the patient can pay from WhatsApp
   if (await chatOpen(env, to)) {
+    if (img && !btns.length && text.length <= 1024) return waSend(env, S, to, { type: "image", image: { link: img, caption: text } }, { by: "auto", text });
     if (btns.length && text.length <= 1024) return waButtons(env, S, to, text, btns, { by: "auto" });
     const id = await waText(env, S, to, text, { by: "auto" });
     if (btns.length) await waButtons(env, S, to, "Anything else?", btns, { by: "auto" });
@@ -3051,6 +3070,7 @@ async function sendOne(env, S, b, m, to) {
   if (t.wa_status !== "APPROVED") throw new WaError(`The WhatsApp template for “${t.label}” isn't approved yet (${t.wa_status ? t.wa_status.toLowerCase() : "not submitted"}) and the chat isn't open.`, "template");
   const { params } = M.metaBody(t.wa_body || t.body); // the variables of the version WhatsApp approved
   const comps = [];
+  if (t.wa_img) comps.push({ type: "header", parameters: [{ type: "image", image: { link: img || QR_IMAGE_URL } }] }); // the approved version has the QR picture on top
   if (params.length) comps.push({ type: "body", parameters: params.map((k) => ({ type: "text", parameter_name: k, text: M.oneLine(v[k]).slice(0, 900) })) });
   (t.buttons || []).forEach((x, i) => comps.push({ type: "button", sub_type: "quick_reply", index: String(i), parameters: [{ type: "payload", payload: `a:${x.id}:${b.id}` }] }));
   return waSend(env, S, to, { type: "template", template: { name: t.wa_name, language: { code: "en" }, components: comps } },
@@ -4386,7 +4406,7 @@ async function adminWaSaveTemplate(env, req, key, reset) {
 }
 // Send a text to WhatsApp for approval as a template (needed to message people who haven't written to us in 24 hours).
 // The WhatsApp version of a text: body (+ example values) and quick-reply buttons.
-function tplComponents(env, t) {
+function tplComponents(env, t, handle) {
   const { text, params } = M.metaBody(t.body);
   if (text.length > 1024) return { error: `The WhatsApp version is ${text.length} characters; WhatsApp allows 1,024. Shorten the text.` };
   if (/^\s*\{\{/.test(text) || /\}\}\s*$/.test(text)) return { error: "WhatsApp doesn't allow a template to start or end with a {{value}}. Add a few words before / after it." };
@@ -4394,6 +4414,7 @@ function tplComponents(env, t) {
     city: "New Delhi", state: "Delhi", pincode: "110075", amount: 1899, vial_no: "AB1234", notes: "Gate 2", collector_info: "Ramesh, 98765 43210, 8:30 AM", status: "confirmed" },
   { tests: [{ name: "FEMALE FERTILITY", includes: "FSH, LH, AMH, TSH" }], cfg: { amount: 1899, upiId: env.UPI_ID || "lab@upi", visitFee: 300 }, centre: { name: "Dwarka Sector 7 centre" }, alert: "Report uploaded" });
   const comps = [{ type: "BODY", text, ...(params.length ? { example: { body_text_named_params: params.map((k) => ({ param_name: k, example: M.oneLine(ex[k]).slice(0, 200) })) } } : {}) }];
+  if (handle) comps.unshift({ type: "HEADER", format: "IMAGE", example: { header_handle: [handle] } });
   if (t.buttons.length) comps.push({ type: "BUTTONS", buttons: t.buttons.map((x) => ({ type: "QUICK_REPLY", text: x.text })) });
   return { comps };
 }
@@ -4408,9 +4429,14 @@ async function adminWaSubmit(env, key) {
   const t = (await templates(env)).find((x) => x.key === key);
   if (!t) return bad("Unknown message", 404);
   if (t.meta === false) return bad("This message only goes out inside an open chat, so it doesn't need WhatsApp's approval.");
-  const c = tplComponents(env, t);
+  let handle = null;
+  if (t.image === "qr") {
+    try { handle = await qrHeaderHandle(env, S); }
+    catch (e) { return bad(`Couldn't upload the QR picture to WhatsApp: ${e.message}. Add the Meta app ID as the WA_APP_ID variable in Cloudflare and try again.`, 400); }
+  }
+  const c = tplComponents(env, t, handle);
   if (c.error) return bad(c.error);
-  const comps = c.comps;
+  const comps = c.comps, img = handle ? "1" : null;
   if (t.wa_id && ["APPROVED", "PAUSED", "DISABLED"].includes(t.wa_status)) {
     const m = /_v(\d+)$/.exec(t.wa_name);
     let n = Math.max(m ? +m[1] + 1 : 2, (/_v(\d+)$/.exec(t.nx_name || "") || [0, 0])[1] * 1 + 1);
@@ -4419,8 +4445,8 @@ async function adminWaSubmit(env, key) {
       try {
         const j = await graph(env, S, `${S.wa_waba_id}/message_templates`, { method: "POST", body: { name, language: "en", category: "UTILITY", parameter_format: "NAMED", components: comps } });
         const status = j.status || "PENDING";
-        await env.DB.prepare("UPDATE msg_templates SET nx_name=?1, nx_id=?2, nx_status=?3, nx_body=?4, nx_reason=NULL, wa_reason=NULL, updated_at=?5 WHERE key=?6")
-          .bind(name, j.id, status, t.body, isoNow(), key).run();
+        await env.DB.prepare("UPDATE msg_templates SET nx_name=?1, nx_id=?2, nx_status=?3, nx_body=?4, nx_reason=NULL, wa_reason=NULL, updated_at=?5, nx_img=?7 WHERE key=?6")
+          .bind(name, j.id, status, t.body, isoNow(), key, img).run();
         if (status === "APPROVED") await promoteTemplate(env, key);
         return json({ ok: true, status, version: name });
       } catch (e) {
@@ -4437,8 +4463,8 @@ async function adminWaSubmit(env, key) {
       const j = await graph(env, S, `${S.wa_waba_id}/message_templates`, { method: "POST", body: { name: t.wa_name, language: "en", category: "UTILITY", parameter_format: "NAMED", components: comps } });
       id = j.id; status = j.status || "PENDING";
     }
-    await env.DB.prepare(`INSERT INTO msg_templates (key, wa_id, wa_status, wa_reason, wa_body, updated_at) VALUES (?1, ?2, ?3, NULL, ?4, ?5)
-      ON CONFLICT(key) DO UPDATE SET wa_id=excluded.wa_id, wa_status=excluded.wa_status, wa_reason=NULL, wa_body=excluded.wa_body, updated_at=excluded.updated_at`).bind(key, id, status, t.body, isoNow()).run();
+    await env.DB.prepare(`INSERT INTO msg_templates (key, wa_id, wa_status, wa_reason, wa_body, updated_at, wa_img) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6)
+      ON CONFLICT(key) DO UPDATE SET wa_id=excluded.wa_id, wa_status=excluded.wa_status, wa_reason=NULL, wa_body=excluded.wa_body, updated_at=excluded.updated_at, wa_img=excluded.wa_img`).bind(key, id, status, t.body, isoNow(), img).run();
     return json({ ok: true, status });
   } catch (e) {
     if (/already exists|2388024|2388023/i.test(e.message)) { await adminWaSync(env); return bad("WhatsApp already has a template with this name – its status has been loaded. Press Submit again to update it."); }
@@ -4452,7 +4478,7 @@ async function promoteTemplate(env, key) {
     await env.DB.prepare("UPDATE msg_templates SET nx_name=NULL, nx_id=NULL, nx_status=NULL, nx_body=NULL, nx_reason=NULL WHERE key=?1").bind(key).run();
     return;
   }
-  await env.DB.prepare(`UPDATE msg_templates SET cur_name=nx_name, wa_id=nx_id, wa_status='APPROVED', wa_body=nx_body, wa_reason=NULL,
+  await env.DB.prepare(`UPDATE msg_templates SET cur_name=nx_name, wa_id=nx_id, wa_status='APPROVED', wa_body=nx_body, wa_reason=NULL, wa_img=nx_img,
     nx_name=NULL, nx_id=NULL, nx_status=NULL, nx_body=NULL, nx_reason=NULL, updated_at=?1 WHERE key=?2 AND nx_id IS NOT NULL`).bind(isoNow(), key).run();
 }
 // Every message text that WhatsApp hasn't approved in its current wording is sent for approval automatically:
@@ -4469,10 +4495,11 @@ async function autoSubmitTemplates(env, force) {
   const out = [];
   for (const t of await templates(env)) {
     if (t.meta === false || ["PENDING", "IN_APPEAL"].includes(t.wa_status)) continue;
-    const changed = !t.wa_id || !t.wa_body || t.wa_body.trim() !== String(t.body).trim();
+    const needImg = t.image === "qr" && !t.wa_img;
+    const changed = !t.wa_id || !t.wa_body || t.wa_body.trim() !== String(t.body).trim() || needImg;
     if (!changed) continue;
     // this wording is already waiting as a new version (or WhatsApp turned it down – don't send the same text again)
-    if (t.nx_body && t.nx_body.trim() === String(t.body).trim() && ["PENDING", "IN_APPEAL", "REJECTED"].includes(t.nx_status)) continue;
+    if (t.nx_body && t.nx_body.trim() === String(t.body).trim() && (!needImg || t.nx_img) && ["PENDING", "IN_APPEAL", "REJECTED"].includes(t.nx_status)) continue;
     const r = await adminWaSubmit(env, t.key);
     const j = await r.json().catch(() => ({}));
     out.push({ key: t.key, ok: r.ok, status: j.status || null, error: r.ok ? null : j.error || String(r.status) });
@@ -4506,6 +4533,8 @@ async function adminWaSync(env) {
     if (!m) continue;
     const have = rows.find((r) => r.key === t.key);
     const metaText = ((m.components || []).find((c) => c.type === "BODY") || {}).text || null;
+    const metaImg = (m.components || []).some((c) => c.type === "HEADER" && c.format === "IMAGE") ? "1" : null;
+    stmts.push(env.DB.prepare("UPDATE msg_templates SET wa_img=?1 WHERE key=?2").bind(metaImg, t.key));
     stmts.push(env.DB.prepare(`INSERT INTO msg_templates (key, wa_id, wa_status, wa_reason, wa_body, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
       ON CONFLICT(key) DO UPDATE SET wa_id=excluded.wa_id, wa_status=excluded.wa_status, wa_reason=COALESCE(excluded.wa_reason, CASE WHEN msg_templates.wa_reason LIKE 'Auto-submit:%' THEN msg_templates.wa_reason END), wa_body=COALESCE(msg_templates.wa_body, excluded.wa_body), updated_at=excluded.updated_at`)
       .bind(t.key, m.id, m.status, why(m), have && have.wa_body ? have.wa_body : metaText, isoNow()));
