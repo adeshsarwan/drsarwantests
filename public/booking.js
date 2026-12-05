@@ -24,9 +24,35 @@
   const source = () => [adSrc, ga.cid && `ga_cid=${encodeURIComponent(ga.cid)}`, ga.sid && `ga_sid=${encodeURIComponent(ga.sid)}`]
     .filter(Boolean).join('&').slice(0, 300);
 
+  // ---- where people stop in the booking box (Google Analytics events, no personal data) ----
+  // bk_slot → bk_form → bk_name / bk_phone / bk_pin / bk_tick → bk_submit → generate_lead (request saved).
+  // bk_err_<field> when a check fails; bk_quit_<step> once if the visitor leaves after starting but before finishing.
+  const funnel = { started: false, done: false, seen: {} };
+  function track(ev, params) {
+    if (PREVIEW || !window.gtag) return;
+    gtag('event', ev, Object.assign({ package_id: PKG ? 'pkg_' + PKG : '' }, params || {}));
+  }
+  function once(ev, params) { if (funnel.seen[ev]) return; funnel.seen[ev] = 1; track(ev, params); }
+  function quitStep() {
+    if (!state.slot) return 'slot';
+    const v = (id) => (($('#' + id) || {}).value || '').trim();
+    if (v('bk-name').length < 2) return 'name';
+    if (!/^[6-9]\d{9}$/.test(v('bk-phone').replace(/\D/g, '').slice(-10))) return 'phone';
+    if (!/^\d{6}$/.test(v('bk-pin'))) return 'pin';
+    if (!($('#bk-consent') || {}).checked) return 'tick';
+    return 'submit';
+  }
+  function onLeave() {
+    if (!funnel.started || funnel.done || funnel.left) return;
+    funnel.left = true;
+    track('bk_quit_' + quitStep(), { transport_type: 'beacon' });
+  }
+  addEventListener('pagehide', onLeave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') onLeave(); else funnel.left = false; });
+
   function show(step) {
     root.querySelectorAll('[data-step]').forEach((el) => { el.hidden = el.dataset.step !== String(step); });
-    if (step > 1) root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (String(step) !== '1') root.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   root.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
 
@@ -47,7 +73,6 @@
       return;
     }
     root.querySelectorAll('.bk-amt').forEach((el) => (el.textContent = state.cfg.amount));
-    if (online()) $('#bk-form-note').textContent = 'You pay online on the next step (UPI, cards, net banking). Your slot is booked as soon as the payment goes through.';
     if (state.cfg.mapsKey) initPlaces(state.cfg.mapsKey);
     const box = $('#bk-dates');
     box.innerHTML = '';
@@ -57,7 +82,7 @@
       b.type = 'button'; b.className = 'bk-chip'; b.dataset.date = d;
       b.innerHTML = `<span>${fmtDate(d, { weekday: 'short' })}</span><strong>${fmtDate(d, { day: 'numeric' })}</strong><span>${fmtDate(d, { month: 'short' })}</span>`;
       b.setAttribute('aria-pressed', 'false');
-      b.addEventListener('click', () => pickDate(d));
+      b.addEventListener('click', () => { funnel.started = true; once('bk_date'); pickDate(d); });
       box.appendChild(b);
     });
     pickDate(state.cfg.dates[0]);
@@ -102,6 +127,7 @@
         b.addEventListener('click', () => {
           if (state.reslot) return moveBooking(d, s);
           state.slot = s.time; state.slotLabel = s.label;
+          funnel.started = true; once('bk_slot'); once('bk_form');
           $('#bk-picked-text').textContent = `${fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long' })} · ${s.label}`;
           show(2);
           setTimeout(() => $('#bk-name').focus(), 300);
@@ -112,29 +138,42 @@
     } catch (e) { box.innerHTML = `<span class="bk-err">${e.message}</span>`; }
   }
 
+  // fields done (once each)
+  [['bk-name', 'bk_name', (v) => v.trim().length >= 2], ['bk-phone', 'bk_phone', (v) => /^[6-9]\d{9}$/.test(v.replace(/\D/g, '').slice(-10))],
+    ['bk-pin', 'bk_pin', (v) => /^\d{6}$/.test(v)]].forEach(([id, ev, ok]) => {
+    const el = $('#' + id); if (!el) return;
+    el.addEventListener('change', () => { if (ok(el.value)) once(ev); });
+    el.addEventListener('blur', () => { if (ok(el.value)) once(ev); });
+  });
+  const tick = $('#bk-consent'); if (tick) tick.addEventListener('change', () => { if (tick.checked) once('bk_tick'); });
+
+  // Step 2: a booking request – slot + name, phone, pincode. No payment now: our team confirms on WhatsApp and sends the payment link.
   $('#bk-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const f = ev.target, err = $('#bk-err2'), btn = $('#bk-continue');
     err.textContent = '';
+    funnel.started = true; track('bk_submit');
     const data = Object.fromEntries(new FormData(f).entries());
-    data.address = [data.house, data.area].map((x) => (x || '').trim()).filter(Boolean).join(', ');
-    delete data.house; delete data.area;
-    if (!(data.city || '').trim() || !(data.state || '').trim()) { err.textContent = 'Please enter your city and state.'; $(data.city ? '#bk-state' : '#bk-city').focus(); return; }
-    if (!/^[6-9]\d{9}$/.test((data.phone || '').replace(/\D/g, '').slice(-10))) { err.textContent = 'Please enter a valid 10-digit mobile number.'; $('#bk-phone').focus(); return; }
-    if (!/^\d{6}$/.test(data.pincode || '')) { err.textContent = 'Please enter a valid 6-digit pincode.'; $('#bk-pin').focus(); return; }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.dob || '') || data.dob > new Date().toISOString().slice(0, 10)) { err.textContent = "Please enter the patient's date of birth."; $('#bk-dob').focus(); return; }
-    if (!data.consent) { err.textContent = 'Please tick the box to get your booking updates and reports on WhatsApp.'; $('#bk-consent').focus(); return; }
-    data.consent = true;
+    const fail = (field, msg, el) => { err.textContent = msg; track('bk_err_' + field); if (el) el.focus(); };
+    if ((data.name || '').trim().length < 2) return fail('name', "Please enter the patient's name.", $('#bk-name'));
+    if (!/^[6-9]\d{9}$/.test((data.phone || '').replace(/\D/g, '').slice(-10))) return fail('phone', 'Please enter a valid 10-digit mobile number.', $('#bk-phone'));
+    if (!/^\d{6}$/.test(data.pincode || '')) return fail('pin', 'Please enter a valid 6-digit pincode.', $('#bk-pin'));
+    if (!data.consent) return fail('tick', 'Please tick the box so our team can contact you on WhatsApp.', $('#bk-consent'));
     if (PREVIEW) { err.textContent = 'This is a preview – booking is switched off here.'; return; }
-    if (state.cfg.test) data.package_id = state.cfg.test.id;
-    btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Reserving your slot…';
+    const body = { request: true, name: data.name.trim(), phone: data.phone, pincode: data.pincode, city: data.city || '', state: data.state || '',
+      consent: true, website: data.website || '', date: state.date, slot: state.slot, source: source() };
+    if (state.cfg.test) body.package_id = state.cfg.test.id;
+    btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Booking your slot…';
     try {
-      state.form = data;
-      state.booking = await api('/api/bookings', { method: 'POST', body: JSON.stringify({ ...data, date: state.date, slot: state.slot, source: source() }) });
-      if (window.gtag) gtag('event', 'begin_checkout', { value: state.booking.amount, currency: 'INR' });
-      if (online()) goPay(); else startPayment();
+      const r = await api('/api/bookings', { method: 'POST', body: JSON.stringify(body) });
+      funnel.done = true;
+      track('generate_lead', { value: r.amount || state.cfg.amount, currency: 'INR' });
+      $('#bk-req-name').textContent = body.name.split(' ')[0];
+      $('#bk-req-ref').innerHTML = r.id ? `Ref <strong>${r.id}</strong> · ${r.dateLabel} · ${r.slotLabel}` : `${state.slotLabel}`;
+      $('#bk-req-phone').textContent = '+91 ' + body.phone.replace(/\D/g, '').slice(-10);
+      show('req');
     } catch (e) {
-      err.textContent = e.message;
+      fail('server', e.message);
       if (e.status === 409) { pickDate(state.date); setTimeout(() => show(1), 1800); }
     } finally { btn.disabled = false; btn.textContent = btn.dataset.t; }
   });
