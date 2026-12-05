@@ -49,7 +49,7 @@ a{color:var(--teal)}
 .st-payment_submitted{background:#ffe3d9;color:#a33a1f}
 .st-confirmed{background:#dff3ea;color:#17694a}
 .st-collected{background:#e1e9f7;color:#2a4a8a}
-.st-cancelled,.st-expired{background:#eef1f4;color:var(--muted)}
+.st-cancelled,.st-expired,.st-not_converted{background:#eef1f4;color:var(--muted)}
 .st-report_ready{background:#f1e8fb;color:#5b2d8a}
 .st-completed{background:#e9edf2;color:#3b4a68}
 .st-no_show{background:#fbe4e6;color:#9b1c31}
@@ -753,3 +753,5 @@ button.stat:hover{border-color:var(--teal);box-shadow:0 0 0 2px #d8ecef}
 .sm-box .sm-t{flex:1;min-width:180px}
 .sm-box label{display:flex;gap:6px;align-items:center;font-weight:600}
 .rv-send{max-width:260px}
+
+.lost-t{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:600;color:#3b4a68;white-space:nowrap;cursor:pointer}

@@ -190,6 +190,12 @@ export const DEFAULT_ANGLES = {
     { key: "silent", headline: "Koi symptom nahi… phir bhi [sugar] badhi ho sakti hai.", subtitle: "Sugar aksar bina kisi sign ke badhti hai. HbA1c aur fasting sugar se jaano – 10 tests, ek sample, ghar pe.",
       creatives: "833345361315, 833345377392, 833345362029, 833481730484" },
   ],
+  hypertension: [
+    { key: "bpcontrol", headline: "Dawai le rahe ho, phir bhi [BP] control nahi?", subtitle: "Kabhi-kabhi BP ke peeche ek hormone hota hai – aldosterone. Aldosterone/renin, salts, kidney aur heart tests – 13 tests, ek sample, ghar pe.", creatives: "" },
+    { key: "heart", headline: "Cholesterol normal… phir bhi [heart risk]?", subtitle: "Apo B, Lp(a) aur hs-CRP woh dikhate hain jo normal lipid test nahi dikhata. 13 tests, ek sample, ghar pe.", creatives: "" },
+    { key: "family", headline: "Papa ko BP ya heart problem? Apna [risk] jaano.", subtitle: "Lp(a) zyada-tar genes se aata hai – life mein ek baar check karna chahiye. Heart, kidney aur BP hormones – 13 tests, ek sample, ghar pe.", creatives: "" },
+    { key: "young", headline: "Kam umar mein hi [high BP]? Wajah jaano.", subtitle: "Jaldi shuru hua BP kabhi-kabhi hormone ya kidney ki wajah se hota hai. Aldosterone/renin, kidney aur salts – 13 tests, ghar pe.", creatives: "" },
+  ],
   "complete-health-check-up": [
     { key: "lastcheck", headline: "Last [checkup] kab karaya tha?", subtitle: "Sugar, thyroid, liver, heart, vitamins aur 22 heavy metals – 43 tests, ek sample, ghar pe.",
       creatives: "833402313055, 833402313058, 833402313064, 833402313061, 833482122209, 833400754486, 833400847366, 833400754552" },
@@ -226,6 +232,8 @@ const rs = (n) => `Rs. ${Number(n || 0) >= 10000 ? Number(n).toLocaleString("en-
 
 function heroHTML(p, pkg) {
   const h = p.hero;
+  // the MRP struck through next to our price, when the package has a higher MRP
+  const mrp = Number(pkg.mrp) > Number(pkg.price) ? Number(pkg.mrp) : 0;
   const head = esc(h.headline || pkg.name).replace(/\[(.+?)\]/g, '<span style="color: #d9533a">$1</span>');
   return `<section style="background: linear-gradient(100deg, #e6f5fd 0%, #c9e8f8 55%, #f59a3c 75%, #f28520 100%); overflow: hidden">
 <div style="max-width: 1200px; margin: 0 auto; padding: 56px 24px 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 32px">
@@ -235,15 +243,16 @@ ${h.kicker ? `<p style="margin: 0 0 14px; font-weight: 700; font-size: 14px; let
 ${h.subtitle ? `<p style="margin: 28px 0 0; font-size: clamp(19px, 2vw, 24px); line-height: 1.4; max-width: 560px">${esc(h.subtitle)}</p>` : ""}
 ${h.chips.length ? `<div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px">${h.chips.map((c) => `<span style="background: #ffffff; border-radius: 999px; padding: 7px 14px; font-weight: 600; font-size: 14px">${esc(c)}</span>`).join("")}</div>` : ""}
 <div style="display: flex; flex-wrap: wrap; gap: 14px; margin-top: 32px">
-<a href="#book" style="background: #1f6977; color: #ffffff; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 800; font-size: 18px; padding: 16px 28px; border-radius: 999px; box-shadow: 0 6px 16px rgba(20,70,80,0.25)">${esc(h.cta || "Book Home Test")} · ${rs(pkg.price)}</a>
+<a href="#book" style="background: #1f6977; color: #ffffff; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 800; font-size: 18px; padding: 16px 28px; border-radius: 999px; box-shadow: 0 6px 16px rgba(20,70,80,0.25)">${esc(h.cta || "Book Home Test")} · ${mrp ? `<s style="font-weight: 600; opacity: 0.7">${rs(mrp)}</s> ` : ""}${rs(pkg.price)}</a>
 <a href="tel:8368143677" style="background: #ffffff; color: #1b2a4e; text-decoration: none; font-family: Archivo, sans-serif; font-weight: 700; font-size: 18px; padding: 16px 26px; border-radius: 999px; border: 2px solid #1b2a4e">Call 8368143677</a>
 </div>
 </div>
 <div style="flex: 1 1 340px; min-width: 0; position: relative; display: flex; justify-content: center; align-items: flex-end; min-height: 460px">
 <img src="/assets/doctor.png" alt="Smiling woman doctor with arms crossed" style="height: 460px; width: auto; display: block; position: relative; z-index: 1">
 <div style="position: absolute; left: 0; bottom: 36px; z-index: 2; width: 200px; height: 200px; border-radius: 50%; background: radial-gradient(circle, #fffbe0 0%, #ffe574 40%, #ffc93a 64%, rgba(255,201,58,0) 72%); display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; font-family: Anton, sans-serif; line-height: 1">
-${h.badge ? `<span style="font-size: 17px; color: #0b0b0b">${esc(h.badge)}</span>` : ""}
+${mrp ? `<span style="font-family: Archivo, sans-serif; font-weight: 700; font-size: 16px; color: #5a4a00"><s>MRP ${rs(mrp)}</s></span>` : h.badge ? `<span style="font-size: 17px; color: #0b0b0b">${esc(h.badge)}</span>` : ""}
 <span style="font-size: 46px; color: #0b0b0b">${rs(pkg.price)}</span>
+${mrp ? `<span style="font-family: Archivo, sans-serif; font-weight: 800; font-size: 14px; color: #b23f28; margin-top: 4px">Save ${rs(mrp - pkg.price)}</span>` : ""}
 </div>
 </div>
 </div>
@@ -409,6 +418,15 @@ export function useBodyLayout(p, linked) {
   const listed = (p.tests && p.tests.groups || []).reduce((n, g) => n + (g.items || []).length, 0);
   return linked.length >= 10 || listed < linked.length;
 }
+// the box text, adjusted when the box holds less than the general text promises
+function tellsFor(a, items) {
+  const t = items.map((l) => `${l.name || ""} ${l.code || ""}`.toLowerCase()).join(" | ");
+  if (a.key === "sugar" && !/hba1c|average|insulin|homa/.test(t))
+    return "Your blood sugar at the time of the test – a first screen. One reading can't diagnose diabetes; your doctor may ask for HbA1c.";
+  if (a.key === "hormone" && /cortisol|aldosterone|renin/.test(t) && !/fsh|lh\b|prolactin|amh|estradiol|progesterone|testosterone/.test(t))
+    return "Stress and blood-pressure hormones: cortisol, and the aldosterone / renin balance that can push BP up by making the body hold on to salt.";
+  return a.tells;
+}
 function bodyTestsHTML(p, linked) {
   const by = new Map();
   for (const l of linked) { const k = bodyArea(l); if (!by.has(k)) by.set(k, []); by.get(k).push(l); }
@@ -425,7 +443,7 @@ ${areas.map((a, i) => { const [bg, c] = colors[i % 2]; const items = by.get(a.ke
   return `<div style="background: ${bg}; border-radius: 22px; padding: 26px 28px">
 <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 10px"><svg aria-hidden="true" viewBox="0 0 24 24" style="width: 40px; height: 34px; flex: none" fill="none" stroke="${c}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[a.key === "metal" ? "lab" : a.key === "salts" ? "blood" : a.key] || ICON_PATHS.lab}</svg>
 <h3 style="margin: 0; font-family: Archivo, sans-serif; font-weight: 800; font-size: 20px; color: ${c}">${esc(a.name)} <span style="font-weight: 600; font-size: 15px; color: #5a6880">· ${items.length} test${items.length === 1 ? "" : "s"}</span></h3></div>
-<p style="margin: 0 0 14px; font-size: 15.5px; line-height: 1.5; color: #1b2a4e"><strong>What it tells you:</strong> ${esc(a.tells)}</p>
+<p style="margin: 0 0 14px; font-size: 15.5px; line-height: 1.5; color: #1b2a4e"><strong>What it tells you:</strong> ${esc(tellsFor(a, items))}</p>
 <div style="display: flex; flex-wrap: wrap; gap: 8px">${items.map((l) => `<span title="${esc(l.name || l.code)}" style="background: #fff; border: 1px solid rgba(27,42,78,.12); border-radius: 999px; padding: 5px 12px; font-size: 13.5px; color: #1b2a4e">${esc(chipName(l))}</span>`).join("")}</div>
 </div>`; }).join("\n")}
 </div>
@@ -484,7 +502,7 @@ const HOW = (fasting) => `<section style="padding: 88px 24px">
 <div style="max-width: 1200px; margin: 0 auto">
 <h2 style="margin: 0 0 36px; ${H2}">How it works</h2>
 <ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px">
-${[["Book online or call", "Pick a time between 7 AM and 6 PM and pay online. Or call 8368143677 / WhatsApp 9818028755."],
+${[["Book online or call", "Pick a date and a time of day. We call you to fix the exact time and send a UPI payment link. Or call 8368143677 / WhatsApp 9818028755."],
   [fasting ? "Fasting sample at home" : "Sample collected at home", fasting ? "A trained phlebotomist collects your sample at your doorstep after an overnight fast." : "A trained phlebotomist collects your sample at your doorstep."],
   ["Get your e-report", "Receive your report digitally on WhatsApp and take it to your doctor."]]
   .map(([t, d], i) => `<li style="border: 1px solid #dfe8ef; border-radius: 20px; padding: 26px"><span style="display: inline-flex; width: 44px; height: 44px; border-radius: 50%; background: #1f6977; color: #ffffff; align-items: center; justify-content: center; font-family: Archivo, sans-serif; font-weight: 800; font-size: 20px">${i + 1}</span><h3 style="margin: 16px 0 8px; font-family: Archivo, sans-serif; font-weight: 800; font-size: 20px">${t}</h3><p style="margin: 0; color: #3b4a68; font-size: 16px">${d}</p></li>`).join("\n")}

@@ -21,7 +21,8 @@ const IST_OFFSET_MIN = 330;       // UTC+05:30
 const ACTIVE = ["payment_submitted", "confirmed", "collected", "report_ready", "completed", "no_show", "blocked"];
 // Patient bookings that take one of a slot's places (per city). "blocked" closes the whole slot to new bookings.
 const HOLDING = ["payment_submitted", "confirmed", "collected", "report_ready", "completed", "no_show"];
-const ADMIN_SETTABLE = ["payment_submitted", "confirmed", "collected", "report_ready", "completed", "no_show", "cancelled"];
+// not_converted: the patient was called but didn't book – kept for follow-up; "pending" only reopens one of those
+const ADMIN_SETTABLE = ["payment_submitted", "confirmed", "collected", "report_ready", "completed", "no_show", "cancelled", "not_converted", "pending"];
 const MAX_REPORT_BYTES = 10 * 1024 * 1024;
 const REPORT_CHUNK = 1_500_000; // base64 chars per row (D1 rows max ~2 MB)
 
@@ -388,7 +389,7 @@ const NEW_COLS = { city: "TEXT", state: "TEXT", vial_no: "TEXT", collected_at: "
   report_token: "TEXT", report_at: "TEXT", completed_at: "TEXT", fee_due: "INTEGER", fee_paid_at: "TEXT", missed_slot: "TEXT", package_id: "INTEGER", package_name: "TEXT",
   centre_id: "INTEGER", patient_id: "INTEGER", consent_at: "TEXT", centre_status: "TEXT", centre_status_at: "TEXT", collector_info: "TEXT",
   resched_req: "TEXT", resched_at: "TEXT", resched_date: "TEXT", resched_slot: "TEXT",
-  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT", request_at: "TEXT", pref_time: "TEXT" };
+  vial_reported: "TEXT", vial_reported_at: "TEXT", pay_method: "TEXT", request_at: "TEXT", pref_time: "TEXT", lost_reason: "TEXT" };
 function ensureSchema(env) {
   // Each request runs the (idempotent) setup itself until one finishes. Sharing one promise across requests
   // breaks in Workers: if the request that started it ends first, everyone else waiting gets
@@ -1008,13 +1009,12 @@ async function adminList(env, url, staff) {
   const { results } = await env.DB.prepare(
     `SELECT id, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, utr, token, source, created_at, paid_at, updated_at, pay_method,
        package_id, package_name, vial_no, collected_at, report_name, report_size, report_token, report_at, completed_at, fee_due, fee_paid_at, missed_slot,
-       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, request_at, pref_time, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
+       centre_id, patient_id, consent_at, centre_status, centre_status_at, collector_info, resched_req, resched_at, resched_date, resched_slot, vial_reported, vial_reported_at, request_at, pref_time, lost_reason, (SELECT dob FROM users u WHERE u.id = bookings.patient_id) AS dob,
        EXISTS(SELECT 1 FROM payment_proofs p WHERE p.booking_id = bookings.id) AS has_proof,
        (SELECT group_concat(kind || '@' || at, ',') FROM msg_log l WHERE l.booking_id = bookings.id) AS msgs,
        (SELECT group_concat(kind || ':' || id, ',') FROM wa_outbox o WHERE o.booking_id = bookings.id AND o.status = 'failed') AS failed,
        (SELECT COUNT(*) FROM report_files f WHERE f.booking_id = bookings.id AND f.review IN ('pending','held')) AS rev_n
      FROM bookings WHERE date BETWEEN ?1 AND ?2 ${includeInactive ? "" : "AND status NOT IN ('expired')"}
-       AND NOT (status IN ('pending','expired') AND COALESCE(pay_method,'')='instamojo' AND COALESCE(source,'')!='admin' AND request_at IS NULL)
      ORDER BY date, slot, created_at`
   ).bind(from, to).all();
   const [{ results: tests }, { results: files }] = await Promise.all([
@@ -1165,6 +1165,8 @@ async function adminSetStatus(env, req, id) {
   const row = await env.DB.prepare("SELECT * FROM bookings WHERE id=?1 AND status != 'blocked'").bind(id).first();
   if (!row) return bad("Booking not found", 404);
   if (HOLDING.includes(status) && String(row.address || "").trim().length < 4) return bad("Add the collection address first (Complete details).", 409);
+  if (status === "not_converted" && !["pending", "expired"].includes(row.status)) return bad("Only an unpaid booking or request can be marked not converted.", 409);
+  if (status === "pending" && row.status !== "not_converted") return bad("Invalid status");
   if (status === "confirmed" && row.pref_time) return bad("Set the exact visit time first (Reschedule → pick the 30-minute slot agreed with the patient).", 409);
   const now = isoNow();
   const set = { status, updated_at: now };
@@ -1194,6 +1196,9 @@ async function adminSetStatus(env, req, id) {
     if (!room.ok) return bad(room.msg + " Reschedule it instead.", 409);
   }
   if (status === "completed") set.completed_at = now;
+  if (status === "not_converted") set.lost_reason = clean(body.reason, 200) || null;
+  // reopened: back on the call list, open for two more days
+  if (status === "pending") { set.lost_reason = null; set.expires_at = new Date(Date.now() + 48 * 3600000).toISOString(); }
   if (status === "no_show") {
     set.fee_due = visitFee(env);
     set.fee_paid_at = null;
