@@ -11,6 +11,7 @@
 //   e.g. "Before the test:" + {{prep}} disappears together when the test has no instructions.
 (function (root) {
   'use strict';
+  const PREF = { morning: 'Morning (7–10 AM)', midday: 'Late morning (10 AM–1 PM)', afternoon: 'Afternoon (1–6 PM)' };
   const SIGN = '— Dr. Sarwan Diagnostic Labs · 8368143677';
 
   // key: what the message is for. to: who gets it. meta: false = only sent inside an open chat (no WhatsApp template).
@@ -64,11 +65,12 @@
         'Hi {{first_name}} 👋', 'Your test results are ready 📄', '', '{{reports_list}}', '', 'Vial no.: {{vial}}',
         'Please share them with your doctor. Questions? Reply here or call 8368143677.', '',
         'You can open your reports any time on https://drsarwantests.com/reports/ with your mobile number and date of birth.', SIGN].join('\n') },
-    { key: 'paylink', label: 'Payment link (booking confirmed with the patient, not paid yet)', to: 'patient', wa_name: 'dsl_payment_link', buttons: [],
+    { key: 'paylink', label: 'Payment link (booking confirmed with the patient, not paid yet)', to: 'patient', wa_name: 'dsl_payment_link', buttons: [], image: 'qr', // sent with our UPI QR picture on top
       body: [
         'Hi {{first_name}} 👋', 'Your home test *{{tests}}* is booked for *{{date}}, {{slot}}*.', '',
-        'Please pay *{{amount}}* here:', '{{pay_link}}', '',
-        'Pay by UPI – scan our QR in GPay, PhonePe, Paytm or any UPI app – or by card / net banking.',
+        'Please pay *{{amount}}* by UPI using our QR code above: save it, open GPay, PhonePe or Paytm → Scan → pick the QR from your gallery.',
+        'Then send the payment screenshot here.', '',
+        'Prefer card or net banking? Pay here: {{pay_link}}', '',
         'Your visit is confirmed once we receive the payment. Questions? Reply here or call 8368143677.', SIGN].join('\n') },
     { key: 'pay', label: 'Payment reminder', to: 'patient', wa_name: 'dsl_payment_reminder', buttons: [{ id: 'pay', text: 'How to pay' }],
       body: [
@@ -138,7 +140,7 @@
     const ms = b.missed_slot ? `on ${fmtDate(b.missed_slot.slice(0, 10))} at ${fmtT(tMin(b.missed_slot.slice(11)))}` : '';
     return {
       name: b.name || '', first_name: String(b.name || '').split(' ')[0], ref: b.id || '', phone: b.phone || '',
-      date: fmtDate(b.date), date_long: fmtLong(b.date), slot: slotLabel(b.slot),
+      date: fmtDate(b.date), date_long: fmtLong(b.date), slot: PREF[b.pref_time] || slotLabel(b.slot), // a request whose exact time isn't fixed yet shows the time of day
       day_word: b.date === today ? 'today' : b.date === addDays(today, 1) ? 'tomorrow' : 'on ' + fmtDate(b.date),
       address: addr, city: b.city || '', pincode: b.pincode || '',
       map: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent([b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ')),
