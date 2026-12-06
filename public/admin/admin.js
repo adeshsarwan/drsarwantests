@@ -71,6 +71,7 @@
   function srcLabel(src) {
     if (!src) return 'Website';
     if (src === 'admin') return 'Added by admin';
+    if (src === 'whatsapp') return 'WhatsApp';
     const p = new URLSearchParams(src);
     if (p.get('gclid') || /google/i.test(p.get('utm_source') || '')) return 'Google Ads' + (p.get('utm_content') ? ' · ' + p.get('utm_content') : '');
     return p.get('utm_source') || 'Website';
@@ -185,7 +186,7 @@
     if (detailId && $('#detailDlg').open) { const b = findB(detailId); if (b) $('#detailBody').innerHTML = detailHTML(b); }
     else if (slotOpen && $('#detailDlg').open && cal.data) $('#detailBody').innerHTML = slotListHTML(slotOpen.date, slotOpen.slot);
     if (repId && $('#repDlg').open) renderRepDlg();
-    if (stepsId && $('#stepsDlg').open) { const b = findB(stepsId); if (b) $('#stepsBody').innerHTML = stepsPopHTML(b); }
+    
   }
 
   // ================= WORKFLOW (shared by list, calendar, detail) =================
@@ -302,6 +303,41 @@
   const nextBar = (b) => `<div class="nx">${nextStep(b)}${stepsBtn(b)}</div>`;
   const vialWarn = (b) => (AFTER_COLLECT.includes(b.status) && !b.vial_no ? (isOp() ? '<span class="vial miss">⚠ vial no. missing</span>' : `<button type="button" class="vial miss" data-act="vial-edit" data-id="${b.id}" title="Add the vial number">⚠ vial no. missing</button>`) : '');
 
+  // The booking pop-up's step list: the work before the visit (call, exact time, payment, centre) spelt out, then the visit steps
+  function stepList(b) {
+    const { all } = flow(b), s = b.status, sent = sentMap(b);
+    const paid = PAID_LIKE.includes(s), unpaid = ['pending', 'expired'].includes(s);
+    const btn = (act, label, cls, extra) => `<button type="button" class="btn ${cls || ''} sm" data-act="${act}" data-id="${b.id}"${extra || ''}>${label}</button>`;
+    const pre = [];
+    if (isReq(b) || needsAddr(b)) pre.push({ label: 'Call the patient & add the address', done: !needsAddr(b), act: btn('details', 'Complete details', 'blue'), detail: needsAddr(b) ? `Call +91 ${b.phone}${b.pincode ? ' · PIN ' + b.pincode : ''}` : '' });
+    if (isReq(b) || prefOf(b)) pre.push({ label: 'Fix the exact time', done: !prefOf(b), act: btn('move', 'Set exact time', 'blue'), detail: prefOf(b) ? `Patient asked for ${whenOf(b)}` : `${fmtD(b.date)}, ${whenOf(b)}` });
+    pre.push({ label: 'Payment', done: paid, at: b.paid_at,
+      act: s === 'payment_submitted' ? btn('markpaid', 'Confirm payment', 'blue') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : '')
+        : unpaid && hasPaidProof(b) ? btn('markpaid', 'Confirm payment', 'blue') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : '')
+        : unpaid ? `<button type="button" class="btn wa sm" data-act="wa" data-kind="paylink" data-id="${b.id}">${sent.paylink ? 'Send link again' : 'Send payment link'}</button>` + btn('markpaid', 'Mark paid', 'ghost') : '',
+      detail: paid ? (b.pay_method === 'instamojo' ? 'Paid online' : 'Payment verified') : s === 'payment_submitted' ? 'Patient says paid – check the money arrived'
+        : sent.paylink ? `Payment link sent ${when(sent.paylink)} · waiting` : 'Payment link not sent yet' });
+    pre.push({ label: 'Choose the collection centre', done: paid && !!b.centre_id, act: paid ? btn('assign-open', 'Assign centre') : '', again: paid ? btn('assign-open', 'Change centre', 'ghost') : '',
+      detail: centreOf(b) ? `Centre: ${centreOf(b).name}` : b.centre_status === 'declined' ? 'The centre declined – assign another one' : paid ? '' : 'After the payment is confirmed', autos: [['center', 'Job sent to the centre']] });
+    const rest = all.slice(1).map((st) => ({ ...st }));
+    const list = [...pre, ...rest];
+    // a step is open once every step before it is done (the first open one is the current one)
+    let blocked = false, cur = null;
+    list.forEach((st) => { if (!st.done && !blocked) { cur = st; blocked = true; st.state = 'cur'; } else st.state = st.done ? 'done' : 'wait'; });
+    return { list, cur };
+  }
+  function stepsFull(b) {
+    if (NO_FLOW.includes(b.status) || b.status === 'not_converted') return `<p class="meta" style="margin:0">${b.status === 'not_converted' ? 'Marked not converted – reopen the request to continue.' : 'No steps – this booking is ' + esc(stOf(b).label.toLowerCase()) + '.'}</p>`;
+    const { list } = stepList(b), left = list.filter((st) => !st.done).length;
+    const rows = list.map((st, i) => {
+      const sub = [st.done && st.at ? when(st.at) : '', st.detail || ''].filter(Boolean).join(' · ');
+      const acts = st.state === 'cur' ? st.act || '' : st.done ? st.again || '' : '';
+      return `<li class="stp ${st.state}"><span class="n" aria-hidden="true">${st.done ? '✓' : i + 1}</span>
+<div class="t"><b>${esc(st.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${st.autos && st.autos.length ? `<ul class="aul">${autoLines(b, st)}</ul>` : ''}</div><div class="a">${acts}</div></li>`;
+    }).join('');
+    return `<p class="bp-left">${left ? `<b>${left} step${left === 1 ? '' : 's'} left</b> · the next one is highlighted` : '<b>All steps done ✓</b>'}</p><ol class="steps">${rows}</ol>`;
+  }
+
   // compact progress for the booking panel: dots + the next step + "All steps"
   function stepsCompact(b) {
     if (NO_FLOW.includes(b.status)) return '';
@@ -355,11 +391,10 @@ ${histHTML(b.id)}</div>`;
     if (d.open) { if (!histOpen.has(id)) { histOpen.add(id); loadActivity(id); } } else histOpen.delete(id);
   }, true);
   let stepsId = null;
+  // "All steps" opens the one booking pop-up, scrolled to its steps
   function openSteps(id) {
-    const b = findB(id); if (!b) return;
-    stepsId = id; $('#stepsBody').innerHTML = stepsPopHTML(b); loadActivity(id);
-    $$('dialog[open]').forEach((x) => x !== $('#stepsDlg') && x.close());
-    if (!$('#stepsDlg').open) $('#stepsDlg').showModal();
+    openDetail(id);
+    setTimeout(() => { const el = $('#detailBody .bp-steps'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
   }
   // do a step from the pop-up; earlier steps it needs are done first (payment verified, sample collected)
   async function runStep(id, key) {
@@ -525,9 +560,6 @@ ${histHTML(b.id)}</div>`;
     if (b.status === 'report_ready') f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="completed">Mark job complete</button>`);
     if (b.status === 'confirmed' && !b.vial_reported) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="no_show">Reached – patient not available</button>`);
     if (b.status === 'cancelled' && hasPaidProof(b)) f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="confirmed">Restore &amp; confirm</button>`);
-    if (!['cancelled', 'blocked', 'completed'].includes(b.status)) f.push(`<button class="btn ${needsAddr(b) ? 'blue' : 'ghost'}" data-act="details" data-id="${b.id}">${needsAddr(b) ? 'Complete details' : 'Edit details'}</button>`);
-    if (isReq(b) && !needsAddr(b) && !prefOf(b)) f.push(`<button class="btn ghost" data-act="markpaid" data-id="${b.id}" title="Payment received directly (UPI to our number) – confirms the booking">Mark paid</button>`);
-    if (b.status === 'payment_submitted') f.push(`<button class="btn blue" data-act="markpaid" data-id="${b.id}" title="Check the money has arrived first">Confirm payment</button>`);
     if (['pending', 'expired'].includes(b.status) && !hasPaidProof(b)) f.push(`<button class="btn ghost" data-act="status" data-id="${b.id}" data-st="not_converted" title="Called, but they won't book now – kept in the records, hidden from the lists">Not converted</button>`);
     if (b.status === 'not_converted') f.push(`<button class="btn blue" data-act="status" data-id="${b.id}" data-st="pending">Reopen request</button>`);
     if (CANCELLABLE.includes(b.status) && !(isReq(b) && !hasPaidProof(b))) f.push(`<button class="btn warn" data-act="status" data-id="${b.id}" data-st="cancelled">Cancel &amp; free slot</button>`);
@@ -536,7 +568,7 @@ ${histHTML(b.id)}</div>`;
       : b.status === 'payment_submitted' ? 'Paid · choose a centre to confirm'
       : b.status === 'not_converted' ? `Not converted${b.lost_reason ? ' · ' + esc(b.lost_reason) : ''}`
       : triedOnline(b) && !hasPaidProof(b) ? 'Started paying online on the website but didn\'t finish · call the patient'
-      : isReq(b) && !hasPaidProof(b) ? `Booking request from the website · not paid yet${needsAddr(b) ? ' · address missing' : ''}`
+      : isReq(b) && !hasPaidProof(b) ? `Booking request ${b.source === 'whatsapp' ? 'on WhatsApp' : 'from the website'} · not paid yet${needsAddr(b) ? ' · address missing' : ''}`
       : ['pending', 'expired'].includes(b.status) ? (hasPaidProof(b) ? 'Screenshot uploaded · slot not held' : 'Not paid yet · slot not reserved')
       : PAID.includes(b.status) ? 'Payment verified' : '—';
     const t = testsOf(b);
@@ -545,28 +577,33 @@ ${histHTML(b.id)}</div>`;
     const lockTip = 'The sample is already collected, so this can’t be changed.';
     const resBtn = b.status === 'no_show' ? `<button type="button" class="btn ghost sm" data-act="move" data-id="${b.id}">Rebook</button>`
       : MOVABLE.includes(b.status) || locked ? `<button type="button" class="btn ghost sm" data-act="move" data-id="${b.id}"${locked ? ` disabled title="${lockTip}"` : ''}>Reschedule</button>` : '';
-    return `<div class="dt-h">
-<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px"><div style="min-width:0"><div class="dt-name">${esc(b.name)}</div><div class="meta" style="margin-top:2px">Ref ${esc(b.id)} · +91 ${esc(b.phone)}</div></div>
-<div class="dt-hr"><span class="pill st-${stKey(b)}" style="margin:0">${s.label}</span><span class="dt-ic"><button type="button" class="ic-loc${addrOpen.has(b.id) ? ' on' : ''}" data-addr="${esc(b.id)}" title="Address" aria-label="Show address"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg></button><a class="ic-call" href="tel:+91${esc(b.phone)}" title="Call +91 ${esc(b.phone)}" aria-label="Call"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></a>${isOp() ? '' : `<a class="ic-wa" href="#" data-act="wa" data-kind="chat" data-id="${b.id}" title="WhatsApp" aria-label="WhatsApp"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.25-.12-1.47-.72-1.7-.8s-.39-.12-.56.12-.64.8-.78.97-.29.19-.54.06a6.7 6.7 0 0 1-3.3-2.9c-.25-.43.25-.4.71-1.33a.45.45 0 0 0-.02-.42c-.06-.12-.56-1.34-.76-1.84s-.4-.42-.56-.43h-.48a.92.92 0 0 0-.66.31 2.8 2.8 0 0 0-.87 2.07 4.8 4.8 0 0 0 1 2.56 11 11 0 0 0 4.2 3.7c1.56.67 2.17.73 2.95.62a2.5 2.5 0 0 0 1.66-1.17 2 2 0 0 0 .14-1.17c-.06-.1-.23-.17-.48-.29z"/></svg></a>`}</span></div></div>
-<div class="dt-tests"><ul class="tl">${t.map((x) => `<li><b>${esc(x.name)}</b><span>${money(x.price)}</span></li>`).join('') || '<li class="meta">No test recorded</li>'}</ul>${b.status !== 'cancelled' ? `<button type="button" class="btn ghost sm" data-act="tests-edit" data-id="${b.id}">Edit tests</button>` : ''}</div>
-<div class="dt-when"><span>${fmtD(b.date)} · ${esc(whenOf(b))}</span><span style="margin-left:auto">${resBtn}</span></div>
-${needsAddr(b) ? `<div class="meta" style="margin-top:6px;color:#0b5c8a"><b>Address not given yet</b> · PIN ${esc(b.pincode)}${b.city ? ' · ' + esc(b.city) : ''}</div>` : ''}<div class="dt-addr"${addrOpen.has(b.id) ? '' : ' hidden'}><span>${esc(b.address)}<br><b>${esc(b.city || '')}</b>${b.state ? ', ' + esc(b.state) : ''} – ${esc(b.pincode)}</span><a href="${mapUrl(b)}" target="_blank" rel="noopener">Open in Maps ↗</a></div>
-</div>
-<div class="dt-b">
+    const icons = `<span class="dt-ic"><a class="ic-call" href="tel:+91${esc(b.phone)}" title="Call +91 ${esc(b.phone)}" aria-label="Call"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></a>${isOp() ? '' : `<a class="ic-wa" href="#" data-act="wa" data-kind="chat" data-id="${b.id}" title="WhatsApp" aria-label="WhatsApp"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.25-.12-1.47-.72-1.7-.8s-.39-.12-.56.12-.64.8-.78.97-.29.19-.54.06a6.7 6.7 0 0 1-3.3-2.9c-.25-.43.25-.4.71-1.33a.45.45 0 0 0-.02-.42c-.06-.12-.56-1.34-.76-1.84s-.4-.42-.56-.43h-.48a.92.92 0 0 0-.66.31 2.8 2.8 0 0 0-.87 2.07 4.8 4.8 0 0 0 1 2.56 11 11 0 0 0 4.2 3.7c1.56.67 2.17.73 2.95.62a2.5 2.5 0 0 0 1.66-1.17 2 2 0 0 0 .14-1.17c-.06-.1-.23-.17-.48-.29z"/></svg></a>`}</span>`;
+    const kv = (k, v) => (v ? `<div class="bp-kv"><span>${k}</span><b>${v}</b></div>` : '');
+    const addr = needsAddr(b) ? `<span class="bp-miss">Not given yet</span>${b.pincode ? ` · PIN ${esc(b.pincode)}` : ''}`
+      : `${esc(b.address)}${b.city ? ', ' + esc(b.city) : ''}${b.state ? ', ' + esc(b.state) : ''} – ${esc(b.pincode)} <a href="${mapUrl(b)}" target="_blank" rel="noopener">Map ↗</a>`;
+    return `<div class="bp-h"><div style="min-width:0"><div class="dt-name">${esc(b.name)}</div><div class="meta">Ref ${esc(b.id)} · ${esc(srcLabel(b.source))}</div></div><span class="pill st-${stKey(b)}" style="margin:0">${s.label}</span></div>
+<div class="bp-b">
 ${reschedBox(b)}
 ${b.status === 'no_show' ? `<div class="fee">Phlebotomist reached${b.missed_slot ? ` on ${fmtD(b.missed_slot.slice(0, 10))}, ${fmtT(slotMin(b.missed_slot.slice(11)))}` : ''} – patient not available. <b>${money(b.fee_due || CFG.visitFee)} visit fee</b> is due before rebooking.</div>` : ''}
-${b.fee_paid_at ? `<div class="meta">Visit fee ${money(b.fee_due)} received ${when(b.fee_paid_at)} · rebooked</div>` : ''}
-<div class="pay"><div style="min-width:0;flex:1"><b>${money(b.amount)}</b><div class="meta">${payNote}${b.utr && b.pay_method !== 'instamojo' ? ` · UTR ${esc(b.utr)}` : ''}${t.some((x) => x.margin != null) ? ` · margin ${money(marginOf(b))}` : ''}</div></div>${PAID.includes(b.status) && b.token ? `<a class="btn ghost sm" href="/receipt/${encodeURIComponent(b.id)}?t=${encodeURIComponent(b.token)}" target="_blank" rel="noopener">Receipt</a>` : ''}${b.has_proof ? `<button type="button" class="btn ghost sm" data-act="shot" data-id="${b.id}">Screenshot</button>` : ''}</div>
-${b.status !== 'blocked' ? `<div class="dt-sec"><div class="dt-k" style="display:flex;justify-content:space-between;align-items:center">Collection centre<button type="button" class="btn ghost sm" data-act="assign-open" data-id="${b.id}"${locked && b.centre_id ? ` disabled title="${lockTip}"` : unpaidOf(b) ? ' disabled title="Confirm the payment first"' : ''}>${b.centre_id ? 'Change' : 'Choose'}</button></div><div style="margin-top:2px">${centreOf(b) ? `<b>${esc(centreOf(b).name)}</b>${centrePhone(b) ? ` <span class="meta">· ${esc(centrePhone(b))}</span>` : ''}` : `<span class="meta">${unpaidOf(b) ? 'Chosen after the payment is confirmed' : 'Not chosen yet'}</span>`}</div></div>` : ''}
-${stepsCompact(b) ? `<div class="dt-sec"><div class="dt-k">Steps</div>${stepsCompact(b)}</div>` : ''}
-<div class="dt-sec"><div class="dt-k" style="display:flex;justify-content:space-between;align-items:center">Reports (${reps.length})${AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm" data-act="reports" data-id="${b.id}">${reps.length ? 'Manage / send' : 'Upload'}</button>` : ''}</div>
-${reps.length ? `<ul class="rl">${reps.map((r) => `<li>📄 ${esc(r.name)} <span class="${r.sent_at ? 'm-ok' : 'meta'}">${r.sent_at ? 'sent ' + when(r.sent_at) : 'not sent'}</span></li>`).join('')}</ul>` : `<div class="meta">${AFTER_COLLECT.includes(b.status) ? 'No reports uploaded yet.' : 'Reports can be uploaded after the sample is collected.'}</div>`}</div>
-<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">${b.cycle ? `<div><div class="dt-k">Cycle</div><div style="margin-top:2px">${esc(b.cycle)}</div></div>` : ''}<div><div class="dt-k">Source</div><div style="margin-top:2px">${esc(srcLabel(b.source))}</div></div></div>
-${b.dob ? `<div><div class="dt-k">Date of birth</div><div style="margin-top:2px">${fmt(b.dob, { day: 'numeric', month: 'short', year: 'numeric' })}</div></div>` : ''}
-${b.notes ? `<div><div class="dt-k">Notes</div><div style="margin-top:2px">${esc(b.notes)}</div></div>` : ''}
+<div class="bp-cols">
+<section class="bp-card"><h3>Patient ${icons}</h3>
+${kv('Mobile', `+91 ${esc(b.phone)}`)}${kv('Address', addr)}${kv('Date of birth', b.dob ? fmt(b.dob, { day: 'numeric', month: 'short', year: 'numeric' }) : '')}${kv('Cycle', b.cycle ? esc(b.cycle) : '')}${kv('Notes', b.notes ? esc(b.notes) : '')}
+${!['cancelled', 'blocked', 'completed'].includes(b.status) && !needsAddr(b) ? `<button type="button" class="btn ghost sm" data-act="details" data-id="${b.id}">Edit details</button>` : ''}
+</section>
+<section class="bp-card"><h3>Booking</h3>
+<ul class="tl">${t.map((x) => `<li><b>${esc(x.name)}</b><span>${money(x.price)}</span></li>`).join('') || '<li class="meta">No test recorded</li>'}</ul>
+${kv('Visit', `${fmtD(b.date)} · ${esc(whenOf(b))}`)}
+${kv('Amount', `${money(b.amount)}${t.some((x) => x.margin != null) ? ` <span class="meta">· margin ${money(marginOf(b))}</span>` : ''}`)}
+${kv('Payment', `${payNote}${b.utr && b.pay_method !== 'instamojo' ? ` · UTR ${esc(b.utr)}` : ''}`)}
+${b.status !== 'blocked' ? kv('Centre', centreOf(b) ? `${esc(centreOf(b).name)}${centrePhone(b) ? ` <span class="meta">· ${esc(centrePhone(b))}</span>` : ''}` : `<span class="meta">${unpaidOf(b) ? 'Chosen after the payment is confirmed' : 'Not chosen yet'}</span>`) : ''}
+${kv('Reports', reps.length ? reps.map((r) => `📄 ${esc(r.name)} <span class="${r.sent_at ? 'm-ok' : 'meta'}">${r.sent_at ? 'sent' : 'not sent'}</span>`).join('<br>') : '')}
+<div class="bp-row">${b.status !== 'cancelled' ? `<button type="button" class="btn ghost sm" data-act="tests-edit" data-id="${b.id}">Edit tests</button>` : ''}${resBtn}${PAID.includes(b.status) && b.token ? `<a class="btn ghost sm" href="/receipt/${encodeURIComponent(b.id)}?t=${encodeURIComponent(b.token)}" target="_blank" rel="noopener">Receipt</a>` : ''}${b.has_proof ? `<button type="button" class="btn ghost sm" data-act="shot" data-id="${b.id}">Screenshot</button>` : ''}${AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm" data-act="reports" data-id="${b.id}">${reps.length ? 'Reports' : 'Upload report'}</button>` : ''}</div>
+</section>
+</div>
+<section class="bp-card bp-steps"><h3>Steps</h3>${stepsFull(b)}${b.status !== 'blocked' ? `<p class="meta" style="margin:8px 0 0">Messages under a step go out automatically from WhatsApp +91 98180 28755.</p>` : ''}</section>
 ${histHTML(b.id)}
 </div>
-${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
+${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
   }
 
   function openDetail(id) {
@@ -697,15 +734,18 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
     renderCal();
   }
 
-  const at = (date, slot) => cal.data.bookings.filter((b) => b.date === date && b.slot === slot);
+  // the calendar shows a booking only once it's paid and its exact time is fixed (requests and unpaid ones stay on Operations / Bookings)
+  const onCal = (b) => b.status === 'blocked' || ((PAID_LIKE.includes(b.status) || b.status === 'no_show') && !prefOf(b));
+  const calBookings = () => cal.data.bookings.filter(onCal);
+  const at = (date, slot) => calBookings().filter((b) => b.date === date && b.slot === slot);
   const HOLD = OCCUPY.filter((x) => x !== 'blocked');
   const CAP = () => (CFG.slotCapacity > 0 ? CFG.slotCapacity : Infinity); // no limit unless SLOT_CAPACITY is set
   const cityKey = (c) => String(c || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const isBlocked = (date, slot) => at(date, slot).some((b) => b.status === 'blocked');
-  const dayBooked = (date) => cal.data.bookings.filter((b) => b.date === date && HOLD.includes(b.status)).length;
-  const slotsUsed = (date) => new Set(cal.data.bookings.filter((b) => b.date === date && HOLD.includes(b.status)).map((b) => b.slot)).size;
+  const dayBooked = (date) => calBookings().filter((b) => b.date === date && HOLD.includes(b.status)).length;
+  const slotsUsed = (date) => new Set(calBookings().filter((b) => b.date === date && HOLD.includes(b.status)).map((b) => b.slot)).size;
   // rows to draw: the 7 AM – 6 PM slots plus any older booking outside them (e.g. 6 AM bookings made before the change)
-  const rowsFor = (days) => [...new Set([...SLOTS, ...cal.data.bookings.filter((b) => days.includes(b.date) && b.status !== 'blocked').map((b) => b.slot)])].sort();
+  const rowsFor = (days) => [...new Set([...SLOTS, ...calBookings().filter((b) => days.includes(b.date) && b.status !== 'blocked').map((b) => b.slot)])].sort();
   const busiest = (days) => Math.max(1, ...days.map(dayBooked));
   const loadPct = (n, max) => Math.round((n / max) * 100);
   // bookings to show in a slot (respecting the filters): paid first, then unpaid, then cancelled
@@ -746,7 +786,7 @@ ${f.length ? `<div class="dt-f">${f.join('')}</div>` : ''}`;
 
   function inView(b) { const [vs, ve] = cal.view === 'month' ? [monthStart(cal.anchor), monthEnd(cal.anchor)] : viewRange(); return b.date >= vs && b.date <= ve; }
   function renderRail() {
-    const list = cal.data.bookings.filter(inView);
+    const list = calBookings().filter(inView);
     const occ = list.filter((b) => OCCUPY.includes(b.status) && b.status !== 'blocked');
     const [vs, ve] = cal.view === 'month' ? [monthStart(cal.anchor), monthEnd(cal.anchor)] : viewRange();
     let top = 0; for (let d = vs; d <= ve; d = addDays(d, 1)) top = Math.max(top, dayBooked(d));
@@ -799,11 +839,11 @@ ${isOp() ? '' : `<div class="rs-wide"><span class="meta">Revenue (paid)</span><b
   }
 
   function runStops(date) {
-    return cal.data.bookings.filter((b) => b.date === date && ['payment_submitted', 'confirmed'].includes(b.status)).sort((a, b) => a.slot.localeCompare(b.slot) || String(a.city || '').localeCompare(String(b.city || '')) || String(a.pincode).localeCompare(String(b.pincode)));
+    return calBookings().filter((b) => b.date === date && ['payment_submitted', 'confirmed'].includes(b.status)).sort((a, b) => a.slot.localeCompare(b.slot) || String(a.city || '').localeCompare(String(b.city || '')) || String(a.pincode).localeCompare(String(b.pincode)));
   }
 
   function renderDay() {
-    const d = cal.anchor, list = cal.data.bookings.filter((b) => b.date === d);
+    const d = cal.anchor, list = calBookings().filter((b) => b.date === d);
     let strip = '';
     const near = []; for (let i = -3; i <= 3; i++) near.push(addDays(d, i));
     const mx = busiest(near);
@@ -854,7 +894,7 @@ ${isOp() ? '' : `<div class="rs-wide"><span class="meta">Revenue (paid)</span><b
     const mx = busiest(mdays);
     let h = '<div class="mo"><div class="mo-grid">' + ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((x) => `<div class="mo-dow">${x}</div>`).join('');
     for (let d = gs; d <= ge; d = addDays(d, 1)) {
-      const list = cal.data.bookings.filter((b) => b.date === d);
+      const list = calBookings().filter((b) => b.date === d);
       const n = dayBooked(d), u = slotsUsed(d), cnt = (st) => list.filter((b) => b.status === st).length;
       const v = cnt('payment_submitted'), p = cnt('pending'), r = cnt('report_ready'), w = cnt('collected');
       const out = d < s || d > e;
