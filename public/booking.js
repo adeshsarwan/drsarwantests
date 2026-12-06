@@ -439,7 +439,7 @@
     state.reslot = true;
     $('#bk-reslot-text').textContent = message;
     $('#bk-reslot').hidden = false;
-    $('#bk-step1-kicker').textContent = 'Choose a new collection slot';
+    $('#bk-step1-kicker').textContent = 'Choose a new collection slot'; $('#bk-step1-kicker').hidden = false;
     show(1);
     renderDates('slot');
   }
@@ -575,6 +575,20 @@
   if (bar && sec && 'IntersectionObserver' in window) {
     new IntersectionObserver((es) => es.forEach((e) => bar.classList.toggle('away', e.isIntersecting)), { threshold: 0.05 }).observe(sec);
   }
+
+  // On phones, "Book Home Test" lands on the booking card itself, just under the sticky header,
+  // so the dates, times and the WhatsApp button fill the screen (not the hero text above the card).
+  const phone = window.matchMedia('(max-width: 900px)');
+  const toBooker = (smooth) => {
+    const hdr = document.querySelector('header'), off = (hdr && getComputedStyle(hdr).position === 'sticky' ? hdr.offsetHeight : 0) + 12;
+    window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY - off, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  document.querySelectorAll('a[href="#book"]').forEach((a) => a.addEventListener('click', (e) => {
+    if (!phone.matches) return;
+    e.preventDefault(); toBooker(true);
+    try { history.replaceState(null, '', location.pathname + location.search + '#book'); } catch (_) {}
+  }));
+  if (location.hash === '#book' && phone.matches) setTimeout(() => toBooker(false), 80);
 
   init();
 })();

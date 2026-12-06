@@ -100,7 +100,8 @@ function opsNextLabel(now = nowUtc()) {
 function requestSlots(date, part, now = nowUtc()) {
   if (!PARTS[part]) return [];
   const today = istParts(now).date;
-  if (date < today || date > addDays(today, BOOK_DAYS_AHEAD)) return [];
+  // requests start from tomorrow: today's visits can't be arranged in time (call us for same day)
+  if (date <= today || date > addDays(today, BOOK_DAYS_AHEAD)) return [];
   return partSlots(part).filter((s) => slotStartUtc(date, s).getTime() > now.getTime());
 }
 function prettyDate(d) {
