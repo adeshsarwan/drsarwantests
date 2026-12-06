@@ -217,7 +217,7 @@
     const when = ($('#bk-picked-text') || {}).textContent || '';
     const lines = [`Hi Dr. Sarwan Diagnostic Labs, I want to book the ${pkg} home test.`,
       when ? `Preferred: ${when}` : null, v('bk-name') ? `Name: ${v('bk-name')}` : null, v('bk-pin') ? `Pincode: ${v('bk-pin')}` : null].filter(Boolean);
-    a.href = 'https://wa.me/919818028755?text=' + encodeURIComponent(lines.join('\n'));
+    a.href = 'https://wa.me/918368143677?text=' + encodeURIComponent(lines.join('\n')); // our team's own number, the one shown on the site
     track('bk_whatsapp', { step: state.slot ? 'details' : 'date' });
   }));
 
