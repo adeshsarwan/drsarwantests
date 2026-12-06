@@ -180,6 +180,47 @@
   });
   const tick = $('#bk-consent'); if (tick) tick.addEventListener('change', () => { if (tick.checked) once('bk_tick'); });
 
+  // field checks: [event name, input id, test, message shown under the field]
+  const phoneOk = (v) => /^[6-9]\d{9}$/.test(String(v).replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '').slice(-10)) && String(v).replace(/\D/g, '').length <= 12;
+  const FIELD_CHECKS = [
+    ['name', 'bk-name', (v) => String(v).trim().length >= 2, "Please enter the patient's name."],
+    ['phone', 'bk-phone', phoneOk, 'Please enter a 10-digit mobile number, e.g. 98111 22333.'],
+    ['pin', 'bk-pin', (v) => /^\d{6}$/.test(String(v).trim()), 'Please enter your 6-digit pincode.'],
+    ['tick', 'bk-consent', (v) => v === true, 'Please tick this box so our team can WhatsApp you.'],
+  ];
+  function markFields(bad) {
+    document.querySelectorAll('#bk-form .bk-field.bad').forEach((w) => w.classList.remove('bad'));
+    document.querySelectorAll('#bk-form .bk-ferr').forEach((s) => s.remove());
+    bad.forEach(([, id, , msg]) => {
+      const el = $('#' + id), w = el && el.closest('.bk-field'); if (!w) return;
+      w.classList.add('bad');
+      const s = document.createElement('span'); s.className = 'bk-ferr'; s.textContent = msg;
+      (id === 'bk-consent' ? w.parentNode.insertBefore(s, w.nextSibling) : w.appendChild(s));
+    });
+  }
+  // the red mark goes as soon as the field is right
+  FIELD_CHECKS.forEach(([, id, ok]) => {
+    const el = $('#' + id); if (!el) return;
+    el.addEventListener(id === 'bk-consent' ? 'change' : 'input', () => {
+      const w = el.closest('.bk-field'); if (!w || !w.classList.contains('bad')) return;
+      if (ok(id === 'bk-consent' ? el.checked : el.value)) {
+        w.classList.remove('bad'); const s = id === 'bk-consent' ? w.nextSibling : w.querySelector('.bk-ferr'); if (s && s.className === 'bk-ferr') s.remove();
+        if (!document.querySelector('#bk-form .bk-field.bad')) $('#bk-err2').textContent = '';
+      }
+    });
+  });
+
+  // "Book on WhatsApp instead": opens a chat with what they picked and typed so far
+  document.querySelectorAll('[data-wa-alt]').forEach((a) => a.addEventListener('click', () => {
+    const v = (id) => (($('#' + id) || {}).value || '').trim();
+    const pkg = (state.cfg && state.cfg.test && state.cfg.test.name) || 'home test';
+    const when = ($('#bk-picked-text') || {}).textContent || '';
+    const lines = [`Hi Dr. Sarwan Diagnostic Labs, I want to book the ${pkg} home test.`,
+      when ? `Preferred: ${when}` : null, v('bk-name') ? `Name: ${v('bk-name')}` : null, v('bk-pin') ? `Pincode: ${v('bk-pin')}` : null].filter(Boolean);
+    a.href = 'https://wa.me/919818028755?text=' + encodeURIComponent(lines.join('\n'));
+    track('bk_whatsapp', { step: state.slot ? 'details' : 'date' });
+  }));
+
   // Step 2: a booking request – slot + name, phone, pincode. No payment now: our team confirms on WhatsApp and sends the payment link.
   $('#bk-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -187,11 +228,17 @@
     err.textContent = '';
     funnel.started = true; track('bk_submit');
     const data = Object.fromEntries(new FormData(f).entries());
-    const fail = (field, msg, el) => { err.textContent = msg; track('bk_err_' + field); if (el) el.focus(); };
-    if ((data.name || '').trim().length < 2) return fail('name', "Please enter the patient's name.", $('#bk-name'));
-    if (!/^[6-9]\d{9}$/.test((data.phone || '').replace(/\D/g, '').slice(-10))) return fail('phone', 'Please enter a valid 10-digit mobile number.', $('#bk-phone'));
-    if (!/^\d{6}$/.test(data.pincode || '')) return fail('pin', 'Please enter a valid 6-digit pincode.', $('#bk-pin'));
-    if (!data.consent) return fail('tick', 'Please tick the box so our team can contact you on WhatsApp.', $('#bk-consent'));
+    // check every field at once and mark each problem right under its field (on a phone the keyboard hides a message at the bottom)
+    const bad = FIELD_CHECKS.filter(([field, id, ok]) => !ok(id === 'bk-consent' ? !!data.consent : (data[$('#' + id).name] || '')));
+    markFields(bad);
+    if (bad.length) {
+      bad.forEach(([field]) => track('bk_err_' + field));
+      err.textContent = bad.length === 1 ? bad[0][3] : `Please fill the ${bad.length} fields marked in red.`;
+      const first = $('#' + bad[0][1]);
+      first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setTimeout(() => first.focus({ preventScroll: true }), 350);
+      return;
+    }
     if (PREVIEW) { err.textContent = 'This is a preview – booking is switched off here.'; return; }
     const body = { request: true, name: data.name.trim(), phone: data.phone, pincode: data.pincode, city: data.city || '', state: data.state || '',
       consent: true, website: data.website || '', date: state.date, source: source() };
