@@ -776,3 +776,5 @@ button.stat:hover{border-color:var(--teal);box-shadow:0 0 0 2px #d8ecef}
 .bp-left{margin:0;font-size:13.5px;color:#3b4a68}
 .bp-f{padding:12px 22px 4px;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;border-top:1px solid var(--line2)}
 .bp-f .btn{flex:0 0 auto}
+.bp-req{border-color:#bcd9ee;background:#f6fbff}
+.stp.skip .a{display:flex}

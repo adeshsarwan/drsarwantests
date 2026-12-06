@@ -303,39 +303,38 @@
   const nextBar = (b) => `<div class="nx">${nextStep(b)}${stepsBtn(b)}</div>`;
   const vialWarn = (b) => (AFTER_COLLECT.includes(b.status) && !b.vial_no ? (isOp() ? '<span class="vial miss">⚠ vial no. missing</span>' : `<button type="button" class="vial miss" data-act="vial-edit" data-id="${b.id}" title="Add the vial number">⚠ vial no. missing</button>`) : '');
 
-  // The booking pop-up's step list: the work before the visit (call, exact time, payment, centre) spelt out, then the visit steps
-  function stepList(b) {
-    const { all } = flow(b), s = b.status, sent = sentMap(b);
-    const paid = PAID_LIKE.includes(s), unpaid = ['pending', 'expired'].includes(s);
-    const btn = (act, label, cls, extra) => `<button type="button" class="btn ${cls || ''} sm" data-act="${act}" data-id="${b.id}"${extra || ''}>${label}</button>`;
-    const pre = [];
-    if (isReq(b) || needsAddr(b)) pre.push({ label: 'Call the patient & add the address', done: !needsAddr(b), act: btn('details', 'Complete details', 'blue'), detail: needsAddr(b) ? `Call +91 ${b.phone}${b.pincode ? ' · PIN ' + b.pincode : ''}` : '' });
-    if (isReq(b) || prefOf(b)) pre.push({ label: 'Fix the exact time', done: !prefOf(b), act: btn('move', 'Set exact time', 'blue'), detail: prefOf(b) ? `Patient asked for ${whenOf(b)}` : `${fmtD(b.date)}, ${whenOf(b)}` });
-    pre.push({ label: 'Payment', done: paid, at: b.paid_at,
-      act: s === 'payment_submitted' ? btn('markpaid', 'Confirm payment', 'blue') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : '')
-        : unpaid && hasPaidProof(b) ? btn('markpaid', 'Confirm payment', 'blue') + (b.has_proof ? btn('shot', 'Screenshot', 'ghost') : '')
-        : unpaid ? `<button type="button" class="btn wa sm" data-act="wa" data-kind="paylink" data-id="${b.id}">${sent.paylink ? 'Send link again' : 'Send payment link'}</button>` + btn('markpaid', 'Mark paid', 'ghost') : '',
-      detail: paid ? (b.pay_method === 'instamojo' ? 'Paid online' : 'Payment verified') : s === 'payment_submitted' ? 'Patient says paid – check the money arrived'
-        : sent.paylink ? `Payment link sent ${when(sent.paylink)} · waiting` : 'Payment link not sent yet' });
-    pre.push({ label: 'Choose the collection centre', done: paid && !!b.centre_id, act: paid ? btn('assign-open', 'Assign centre') : '', again: paid ? btn('assign-open', 'Change centre', 'ghost') : '',
-      detail: centreOf(b) ? `Centre: ${centreOf(b).name}` : b.centre_status === 'declined' ? 'The centre declined – assign another one' : paid ? '' : 'After the payment is confirmed', autos: [['center', 'Job sent to the centre']] });
-    const rest = all.slice(1).map((st) => ({ ...st }));
-    const list = [...pre, ...rest];
-    // a step is open once every step before it is done (the first open one is the current one)
-    let blocked = false, cur = null;
-    list.forEach((st) => { if (!st.done && !blocked) { cur = st; blocked = true; st.state = 'cur'; } else st.state = st.done ? 'done' : 'wait'; });
-    return { list, cur };
+  // Turning a request into a booking (before the 4 booking steps): call & address → exact time → payment
+  function requestList(b) {
+    const s = b.status, sent = sentMap(b), unpaid = ['pending', 'expired'].includes(s);
+    if (!(isReq(b) || needsAddr(b) || prefOf(b) || (unpaid && !hasPaidProof(b)))) return null;
+    const btn = (act, label, cls) => `<button type="button" class="btn ${cls || ''} sm" data-act="${act}" data-id="${b.id}">${label}</button>`;
+    const paidish = !unpaid || hasPaidProof(b);
+    const list = [
+      { label: 'Call the patient & add the address', done: !needsAddr(b), act: btn('details', 'Complete details', 'blue'), detail: needsAddr(b) ? `Call +91 ${b.phone}${b.pincode ? ' · PIN ' + b.pincode : ''}` : '' },
+      { label: 'Fix the exact time', done: !prefOf(b), act: btn('move', 'Set exact time', 'blue'), detail: prefOf(b) ? `Patient asked for ${whenOf(b)}` : `${fmtD(b.date)}, ${whenOf(b)}` },
+      { label: 'Payment', done: paidish, act: `<button type="button" class="btn wa sm" data-act="wa" data-kind="paylink" data-id="${b.id}">${sent.paylink ? 'Send link again' : 'Send payment link'}</button>` + btn('markpaid', 'Mark paid', 'ghost'),
+        detail: paidish ? (s === 'payment_submitted' || (unpaid && hasPaidProof(b)) ? 'Patient says paid – confirm it in booking step 1' : 'Paid') : sent.paylink ? `Payment link sent ${when(sent.paylink)} · waiting for the patient` : 'Payment link not sent yet' },
+    ];
+    let open = false; list.forEach((st) => { st.state = st.done ? 'done' : open ? 'wait' : ((open = true), 'cur'); });
+    return list;
   }
-  function stepsFull(b) {
-    if (NO_FLOW.includes(b.status) || b.status === 'not_converted') return `<p class="meta" style="margin:0">${b.status === 'not_converted' ? 'Marked not converted – reopen the request to continue.' : 'No steps – this booking is ' + esc(stOf(b).label.toLowerCase()) + '.'}</p>`;
-    const { list } = stepList(b), left = list.filter((st) => !st.done).length;
-    const rows = list.map((st, i) => {
-      const sub = [st.done && st.at ? when(st.at) : '', st.detail || ''].filter(Boolean).join(' · ');
-      const acts = st.state === 'cur' ? st.act || '' : st.done ? st.again || '' : '';
-      return `<li class="stp ${st.state}"><span class="n" aria-hidden="true">${st.done ? '✓' : i + 1}</span>
+  const stepRow = (b, st, n) => {
+    const sub = [st.done && st.at ? when(st.at) + (st.hand ? ' · ticked by hand' : '') : '', st.skipped ? 'Not done' : '', st.detail || ''].filter(Boolean).join(' · ');
+    const acts = st.state === 'cur' || st.state === 'skip' ? st.act || '' : st.state === 'done' ? (st.hand ? `<button type="button" class="btn ghost sm" data-act="step-unmark" data-kind="centre_ok" data-id="${b.id}">Undo</button>` : st.again || '') : '';
+    return `<li class="stp ${st.state}"><span class="n" aria-hidden="true">${st.done ? '✓' : n}</span>
 <div class="t"><b>${esc(st.label)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}${st.autos && st.autos.length ? `<ul class="aul">${autoLines(b, st)}</ul>` : ''}</div><div class="a">${acts}</div></li>`;
-    }).join('');
-    return `<p class="bp-left">${left ? `<b>${left} step${left === 1 ? '' : 's'} left</b> · the next one is highlighted` : '<b>All steps done ✓</b>'}</p><ol class="steps">${rows}</ol>`;
+  };
+  // the pop-up's step sections: "Request → booking" (only while it's a request) and the 4 booking steps of the Operations dashboard
+  function stepsFull(b) {
+    if (NO_FLOW.includes(b.status) || b.status === 'not_converted') return `<section class="bp-card bp-steps"><h3>Booking steps</h3><p class="meta" style="margin:0">${b.status === 'not_converted' ? 'Marked not converted – reopen the request to continue.' : 'No steps – this booking is ' + esc(stOf(b).label.toLowerCase()) + '.'}</p></section>`;
+    const req = requestList(b), reqDone = !req || req.every((st) => st.done);
+    const { all, cur } = flow(b);
+    const LABELS = ['Confirm payment & centre', 'Centre confirmation', 'Vial submitted to lab', 'Upload & send report'];
+    const main = all.map((st, i) => ({ ...st, label: LABELS[i] || st.label,
+      state: st.done ? 'done' : st.skipped ? 'skip' : reqDone && st === cur ? 'cur' : 'wait' }));
+    const left = main.filter((st) => !st.done).length;
+    const reqHTML = req ? `<section class="bp-card bp-req"><h3>Request → booking <span class="meta" style="text-transform:none;letter-spacing:0;font-weight:600">${reqDone ? 'done ✓' : 'to do before it becomes a booking'}</span></h3><ol class="steps">${req.map((st, i) => stepRow(b, st, String.fromCharCode(97 + i))).join('')}</ol></section>` : '';
+    return `${reqHTML}<section class="bp-card bp-steps"><h3>Booking steps <span class="meta" style="text-transform:none;letter-spacing:0;font-weight:600">${left ? `${left} of 4 left` : 'all done ✓'}</span></h3><ol class="steps">${main.map((st, i) => stepRow(b, st, i + 1)).join('')}</ol><p class="meta" style="margin:8px 0 0">Messages under a step go out automatically from WhatsApp +91 98180 28755.</p></section>`;
   }
 
   // compact progress for the booking panel: dots + the next step + "All steps"
@@ -593,14 +592,14 @@ ${!['cancelled', 'blocked', 'completed'].includes(b.status) && !needsAddr(b) ? `
 <section class="bp-card"><h3>Booking</h3>
 <ul class="tl">${t.map((x) => `<li><b>${esc(x.name)}</b><span>${money(x.price)}</span></li>`).join('') || '<li class="meta">No test recorded</li>'}</ul>
 ${kv('Visit', `${fmtD(b.date)} · ${esc(whenOf(b))}`)}
-${kv('Amount', `${money(b.amount)}${t.some((x) => x.margin != null) ? ` <span class="meta">· margin ${money(marginOf(b))}</span>` : ''}`)}
+${kv('Amount', `${money(b.amount)}${!isOp() && t.some((x) => x.margin != null) ? ` <span class="meta">· margin ${money(marginOf(b))}</span>` : ''}`)}
 ${kv('Payment', `${payNote}${b.utr && b.pay_method !== 'instamojo' ? ` · UTR ${esc(b.utr)}` : ''}`)}
 ${b.status !== 'blocked' ? kv('Centre', centreOf(b) ? `${esc(centreOf(b).name)}${centrePhone(b) ? ` <span class="meta">· ${esc(centrePhone(b))}</span>` : ''}` : `<span class="meta">${unpaidOf(b) ? 'Chosen after the payment is confirmed' : 'Not chosen yet'}</span>`) : ''}
 ${kv('Reports', reps.length ? reps.map((r) => `📄 ${esc(r.name)} <span class="${r.sent_at ? 'm-ok' : 'meta'}">${r.sent_at ? 'sent' : 'not sent'}</span>`).join('<br>') : '')}
 <div class="bp-row">${b.status !== 'cancelled' ? `<button type="button" class="btn ghost sm" data-act="tests-edit" data-id="${b.id}">Edit tests</button>` : ''}${resBtn}${PAID.includes(b.status) && b.token ? `<a class="btn ghost sm" href="/receipt/${encodeURIComponent(b.id)}?t=${encodeURIComponent(b.token)}" target="_blank" rel="noopener">Receipt</a>` : ''}${b.has_proof ? `<button type="button" class="btn ghost sm" data-act="shot" data-id="${b.id}">Screenshot</button>` : ''}${AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm" data-act="reports" data-id="${b.id}">${reps.length ? 'Reports' : 'Upload report'}</button>` : ''}</div>
 </section>
 </div>
-<section class="bp-card bp-steps"><h3>Steps</h3>${stepsFull(b)}${b.status !== 'blocked' ? `<p class="meta" style="margin:8px 0 0">Messages under a step go out automatically from WhatsApp +91 98180 28755.</p>` : ''}</section>
+${b.status !== 'blocked' ? stepsFull(b) : ''}
 ${histHTML(b.id)}
 </div>
 ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
