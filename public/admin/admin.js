@@ -671,7 +671,9 @@ ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
       [list.filter((b) => b.status === 'pending' && !isReq(b)).length, 'Unpaid bookings', 'pending', 'amber'],
     ].map(card).join('');
     const ver = data.bookings.filter((b) => b.status === 'payment_submitted' || (['pending', 'expired'].includes(b.status) && hasPaidProof(b) && b.date >= ist()));
-    $('#verifyNote').innerHTML = ver.length ? `<div class="vnote">⚠ ${ver.length} payment${ver.length === 1 ? '' : 's'} to verify <button type="button" class="btn sm" data-filt="payment_submitted">Show</button></div>` : '';
+    const rs = data.bookings.filter((b) => b.resched_req && !['cancelled', 'not_converted'].includes(b.status));
+    $('#verifyNote').innerHTML = (ver.length ? `<div class="vnote">⚠ ${ver.length} payment${ver.length === 1 ? '' : 's'} to verify <button type="button" class="btn sm" data-filt="payment_submitted">Show</button></div>` : '')
+      + (rs.length ? `<div class="vnote rs">↻ ${rs.length} patient${rs.length === 1 ? ' has' : 's have'} asked to reschedule <button type="button" class="btn sm" data-filt="resched">Show</button></div>` : '');
     renderTable();
   }
   const NEW_ST = ['payment_submitted', 'confirmed'];
@@ -687,6 +689,7 @@ ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
     else if (st === 'collected_any') rows = rows.filter((b) => AFTER_COLLECT.includes(b.status));
     else if (st === 'new') rows = rows.filter((b) => NEW_ST.includes(b.status));
     else if (st === 'request') rows = rows.filter((b) => isReq(b) || (showLost && b.status === 'not_converted'));
+    else if (st === 'resched') rows = rows.filter((b) => b.resched_req);
     else if (st !== 'all') rows = rows.filter((b) => b.status === st || (showLost && b.status === 'not_converted'));
     if (q) rows = rows.filter((b) => [b.name, b.phone, b.address, b.city, b.state, b.pincode, b.id, b.utr, b.vial_no, testNames(b)].join(' ').toLowerCase().includes(q));
     rows.sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot));
@@ -695,7 +698,7 @@ ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
       const repBtn = AFTER_COLLECT.includes(b.status) ? `<button type="button" class="btn ghost sm rep-b" data-act="reports" data-id="${b.id}">📄 ${reps.length ? `Reports (${nSent}/${reps.length} sent)` : 'Upload reports'}</button>` : '';
       return `<tr class="row" data-row="${b.id}">
 <td style="white-space:nowrap"><b>${fmt(b.date, { weekday: 'short', day: 'numeric', month: 'short' })}</b><small>${esc(whenOf(b))}</small><small>${esc(b.id)}</small></td>
-<td><button type="button" class="lnk" data-act="open" data-id="${b.id}">${esc(b.name)}</button>${testsOf(b).map((t) => `<span class="test-l">🧪 ${esc(t.name)}</span>`).join('')}${b.vial_no ? `<span class="vial">${esc(b.vial_no)}</span>` : vialWarn(b)}${repBtn}</td>
+<td><button type="button" class="lnk" data-act="open" data-id="${b.id}">${esc(b.name)}</button>${b.resched_req ? '<span class="rs-tag">↻ Wants to reschedule</span>' : ''}${testsOf(b).map((t) => `<span class="test-l">🧪 ${esc(t.name)}</span>`).join('')}${b.vial_no ? `<span class="vial">${esc(b.vial_no)}</span>` : vialWarn(b)}${repBtn}</td>
 <td style="white-space:nowrap"><a href="tel:+91${esc(b.phone)}">${esc(b.phone)}</a>${isOp() ? '' : `<small><a href="#" data-act="wa" data-kind="chat" data-id="${b.id}">WhatsApp</a></small>`}</td>
 <td class="addr">${esc(b.address)}<small>PIN ${esc(b.pincode)} · <a href="${mapUrl(b)}" target="_blank" rel="noopener">Map</a></small></td>
 <td>${esc(b.city || '–')}</td>
@@ -765,7 +768,7 @@ ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
       : sameMonth ? `${fmt(vs, { day: 'numeric' })} – ${fmt(ve, { day: 'numeric', month: 'long', year: 'numeric' })}`
       : `${fmt(vs, { day: 'numeric', month: 'short' })} – ${fmt(ve, { day: 'numeric', month: 'short', year: 'numeric' })}`;
     $$('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === cal.view)));
-    renderMini(); renderRail();
+    renderMini(); renderRail(); renderReschedRail();
     if (cal.view === 'week') renderWeek(); else if (cal.view === 'day') renderDay(); else renderMonth();
     renderSide();
   }
@@ -816,7 +819,7 @@ ${isOp() ? '' : `<div class="rs-wide"><span class="meta">Revenue (paid)</span><b
       const b = items[0], st = stOf(b);
       const cls = ['bk', b.id === cal.sel ? 'sel' : '', b.status === 'pending' ? 'dash' : '', ['cancelled', 'expired'].includes(b.status) ? 'cx' : ''].join(' ');
       return `<button type="button" class="${cls}" data-act="sel" data-id="${b.id}" data-tip="${date}|${slot}" style="background:${st.bg};border-left-color:${st.stripe}" aria-label="${esc(b.name)}, ${esc(b.package_name || '')}, ${esc(slotLabel(slot))}, ${st.label}">
-<span class="nm">${esc(b.name)}</span><span class="ar">${b.vial_no ? '🧪 ' + esc(b.vial_no) : esc(b.city || '') + (b.pincode ? ' · ' + esc(b.pincode) : '')}</span><span class="tg" style="color:${st.fg}">${b.status === 'payment_submitted' && b.pay_method === 'instamojo' ? 'Paid online ✓' : st.tag}${b.has_proof && b.status === 'payment_submitted' ? ' · 📎' : ''}${lock}</span></button>`;
+<span class="nm">${esc(b.name)}</span><span class="ar">${b.vial_no ? '🧪 ' + esc(b.vial_no) : esc(b.city || '') + (b.pincode ? ' · ' + esc(b.pincode) : '')}</span><span class="tg" style="color:${st.fg}">${b.status === 'payment_submitted' && b.pay_method === 'instamojo' ? 'Paid online ✓' : st.tag}${b.has_proof && b.status === 'payment_submitted' ? ' · 📎' : ''}${b.resched_req ? ' · ↻' : ''}${lock}</span></button>`;
     }
     const held = items.filter((b) => HOLD.includes(b.status)).length;
     const dots = items.slice(0, 12).map((b) => `<i style="background:${stOf(b).stripe}"></i>`).join('');
@@ -951,6 +954,15 @@ ${n ? `<span class="cap" style="width:100%;margin:auto 0 0"><i style="width:${lo
 </div>`;
   }
 
+  // patients who asked (on WhatsApp) to move their visit – handled from the calendar, where the free slots are
+  function renderReschedRail() {
+    const box = $('#calResched'); if (!box) return;
+    const seen = new Set(), list = [...(cal.data ? cal.data.bookings : []), ...(data ? data.bookings : [])]
+      .filter((b) => b.resched_req && !['cancelled', 'not_converted'].includes(b.status) && !seen.has(b.id) && seen.add(b.id))
+      .sort((a, b) => String(a.resched_at).localeCompare(String(b.resched_at)));
+    box.hidden = !list.length;
+    box.innerHTML = list.length ? `<b class="panel-t">↻ Reschedule requests <span class="rs-n">${list.length}</span></b>${list.map((b) => `<button type="button" class="rs-item" data-act="open" data-id="${b.id}"><b>${esc(b.name)}</b><span>Booked ${fmtD(b.date)} · ${esc(whenOf(b))}</span><small>“${esc(String(b.resched_req).slice(0, 90))}”</small></button>`).join('')}` : '';
+  }
   function renderSide() {
     const side = $('#side');
     if (cal.view === 'month') { side.hidden = true; return; }
@@ -1997,10 +2009,9 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     { key: 'centre', tag: 'Step 2', title: 'Centre confirmation', who: 'Centre taps Accept · you chase if late' },
     { key: 'collect', tag: 'Step 3', title: 'Vial submitted to lab', who: 'You confirm after the visit' },
     { key: 'send', tag: 'Step 4', title: 'Upload & send report', who: 'You check before it goes' },
-    { key: 'resched', tag: 'Request', title: 'Reschedule requests', who: 'The patient asked · you decide' },
   ];
   const LATE_MIN = { request: 30, resched: 30, pay: 60, assign: 30, centre: 30, collect: 60, report_wait: 24 * 60, report_send: 120 };
-  let opsView = 'late';
+  let opsView = 'request'; // Operations opens on the new booking requests
   const minsSince = (iso) => (iso ? (Date.now() - Date.parse(iso)) / 60000 : 0);
   const ago = (m) => (m < 60 ? `${Math.max(1, Math.round(m))} min` : m < 1440 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} m` : `${Math.floor(m / 1440)} day${m >= 2880 ? 's' : ''}`);
   const visitEnd = (b) => Date.parse(`${b.date}T${b.slot}:00+05:30`) + 30 * 60000;
@@ -2015,11 +2026,6 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
       const { all, cur } = flow(b), sent = sentMap(b), reps = reportsOf(b);
       const idx = cur ? all.indexOf(cur) : -1;
       const base = { b, step: idx, all, cur };
-      if (b.resched_req) {
-        const m = minsSince(b.resched_at);
-        items.push({ ...base, stage: 'resched', since: m, late: m > LATE_MIN.resched, note: b.resched_req, action: `<button type="button" class="btn sm" data-act="steps" data-id="${b.id}">Handle request</button>` });
-        continue;
-      }
       if (isReq(b) && !hasPaidProof(b)) {
         // website request (or an online payment left unfinished): call the patient within 30 min; then it waits for payment after the link is sent
         const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at || b.created_at);
@@ -2072,7 +2078,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     $('#opsAttn').classList.toggle('none', !late.length); $('#opsAttn').setAttribute('aria-pressed', String(opsView === 'late'));
     $('#opsTiles').innerHTML = OPS.map((o) => {
       const mine = items.filter((x) => x.stage === o.key), nl = mine.filter((x) => x.late).length, sel = opsView === o.key;
-      return `<button type="button" role="tab" aria-selected="${sel}" class="ops-tile${sel ? ' on' : ''}${o.key === 'resched' ? ' rq-t' : ''}${nl ? ' has-late' : ''}" data-act="ops-view" data-v="${o.key}">
+      return `<button type="button" role="tab" aria-selected="${sel}" class="ops-tile${sel ? ' on' : ''}${nl ? ' has-late' : ''}" data-act="ops-view" data-v="${o.key}">
 <span class="ops-n">${mine.length}${nl ? `<em>${nl} late</em>` : ''}</span><span class="ops-tag">${o.tag}</span><b>${o.title}</b><small>${o.who}</small></button>`;
     }).join('');
     $('#opsAuto').textContent = `Running by itself: ${waitingVisit} visit${waitingVisit === 1 ? '' : 's'} booked for the coming days${unpaid ? `, ${unpaid} booking${unpaid === 1 ? '' : 's'} waiting for payment` : ''}. The job to the centre, the patient's confirmation, the visit reminder and "sample received" go out automatically from 98180 28755.`;
@@ -2082,7 +2088,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     else { const o = OPS.find((x) => x.key === opsView); list = items.filter((x) => x.stage === opsView); title = o.title; sub = `${list.length} booking${list.length === 1 ? '' : 's'} · ${o.who}`; }
     $('#opsListH').textContent = title; $('#opsListSub').textContent = sub;
     $('#opsAllBtn').setAttribute('aria-pressed', String(opsView === 'all'));
-    const bars = (x) => [0, 1, 2, 3].map((i) => `<i class="${x.all[i].done ? 'd' : i === x.step ? (x.late && x.stage !== 'resched' ? 'l' : 'c') : ''}" title="${esc(x.all[i].label)}"></i>`).join('');
+    const bars = (x) => [0, 1, 2, 3].map((i) => `<i class="${x.all[i].done ? 'd' : i === x.step ? (x.late ? 'l' : 'c') : ''}" title="${esc(x.all[i].label)}"></i>`).join('');
     $('#opsBody').innerHTML = list.length ? list.map((x) => { const b = x.b, o = OPS.find((k) => k.key === x.stage); return `<tr class="${x.late ? 'late' : ''}">
 <td><button type="button" class="lnk" data-act="open" data-id="${b.id}">${esc(b.name)}</button><small>${esc(b.id)}${testsOf(b).length ? ' · ' + esc(testNames(b)) : ''}</small></td>
 <td style="white-space:nowrap">${fmtD(b.date)}<small>${esc(whenOf(b))}</small></td>
