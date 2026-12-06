@@ -215,9 +215,11 @@
     const v = (id) => (($('#' + id) || {}).value || '').trim();
     const pkg = (state.cfg && state.cfg.test && state.cfg.test.name) || 'home test';
     const when = ($('#bk-picked-text') || {}).textContent || '';
+    // the last line lets our WhatsApp number turn this chat into a booking request automatically: package · date · time of day
+    const code = `H${(state.cfg && state.cfg.test && state.cfg.test.id) || 0}-${state.date ? state.date.replace(/-/g, '') : 'X'}-${({ morning: 'M', midday: 'L', afternoon: 'A' })[state.part] || 'X'}`;
     const lines = [`Hi Dr. Sarwan Diagnostic Labs, I want to book the ${pkg} home test.`,
-      when ? `Preferred: ${when}` : null, v('bk-name') ? `Name: ${v('bk-name')}` : null, v('bk-pin') ? `Pincode: ${v('bk-pin')}` : null].filter(Boolean);
-    a.href = 'https://wa.me/918368143677?text=' + encodeURIComponent(lines.join('\n')); // our team's own number, the one shown on the site
+      when ? `Preferred: ${when}` : null, v('bk-name') ? `Name: ${v('bk-name')}` : null, v('bk-pin') ? `Pincode: ${v('bk-pin')}` : null, `Booking code: ${code}`].filter(Boolean);
+    a.href = 'https://wa.me/919818028755?text=' + encodeURIComponent(lines.join('\n')); // our WhatsApp Business number: it replies at once and alerts the team
     track('bk_whatsapp', { step: state.slot ? 'details' : 'date' });
   }));
 

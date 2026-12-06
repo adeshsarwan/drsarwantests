@@ -578,6 +578,13 @@ async function createRequest(env, req, b, f) {
   await expireHolds(env);
   if (!f.part) { const room = await slotRoom(env, f.date, f.slot, f.city); if (!room.ok) return bad("Sorry, " + room.msg, 409); }
   const pkg = testPrice(env, (await packageById(env, b.package_id)) || (await defaultPackage(env)));
+  const { id, price } = await insertRequest(env, f, pkg, clean(b.source, 300), clean(b.notes, 300), "Website");
+  later(req, waEvent(env, "request", id));
+  return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: f.part ? `${PARTS[f.part].label} (${PARTS[f.part].range})` : slotLabel(f.slot),
+    amount: price, testName: pkg ? pkg.name : "", opsNext: opsNextLabel() }, 201);
+}
+// a booking request (no payment yet): our team calls, adds the address, fixes the time and sends the payment link
+async function insertRequest(env, f, pkg, source, notes, by) {
   const price = pkg ? pkg.price : amount(env);
   const id = "DSL-" + randId(6), token = randId(24, "abcdefghijklmnopqrstuvwxyz0123456789"), now = isoNow();
   // a request stays open until the end of the day asked for, and at least a full working day after it came in
@@ -586,15 +593,13 @@ async function createRequest(env, req, b, f) {
   await env.DB.prepare(
     `INSERT INTO bookings (id, token, date, slot, name, phone, address, pincode, city, state, cycle, notes, amount, status, source, created_at, expires_at, updated_at, package_id, package_name, request_at, pref_time)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7, ?8, ?9, NULL, ?10, ?11, 'pending', ?12, ?13, ?14, ?13, ?15, ?16, ?13, ?17)`
-  ).bind(id, token, f.date, f.slot, f.name, f.phone, f.pincode, f.city || null, f.state || null, clean(b.notes, 300) || null,
-    price, clean(b.source, 300), now, expires, pkg ? pkg.id : null, pkg ? pkg.name : null, f.part || null).run();
+  ).bind(id, token, f.date, f.slot, f.name, f.phone, f.pincode || "", f.city || null, f.state || null, notes || null,
+    price, source || null, now, expires, pkg ? pkg.id : null, pkg ? pkg.name : null, f.part || null).run();
   if (pkg) await env.DB.prepare("INSERT INTO booking_tests (booking_id, package_id, name, price, margin) VALUES (?1, ?2, ?3, ?4, ?5)")
     .bind(id, pkg.id, pkg.name, pkg.price, pkg.margin).run();
   await linkPatient(env, id, f.name, f.phone, null, now);
-  await logAct(env, id, "Website", "system", "Booking request (no payment yet) – call the patient to confirm, add the address and send the payment link.");
-  later(req, waEvent(env, "request", id));
-  return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: f.part ? `${PARTS[f.part].label} (${PARTS[f.part].range})` : slotLabel(f.slot),
-    amount: price, testName: pkg ? pkg.name : "", opsNext: opsNextLabel() }, 201);
+  await logAct(env, id, by, "system", `Booking request${by === "WhatsApp" ? " sent on WhatsApp" : ""} (no payment yet) – call the patient to confirm, add the address and send the payment link.`);
+  return { id, price };
 }
 
 // The payment page behind the WhatsApp payment link (?pay=ID&t=TOKEN): what to pay and how.
@@ -3162,7 +3167,7 @@ async function waEvent(env, ev, id, extra = {}) {
   } else if (ev === "moved") { // new date/time set by our team: patient told, centre gets the job again to accept the new time
     await deliver(env, b, "moved", { S, T });
     if (b.centre_id) await deliver(env, b, "center", { S, T });
-  } else if (ev === "request") await team(`New booking request from the website: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time].label.toLowerCase() + " (" + PARTS[b.pref_time].range + ")" : slotLabel(b.slot)}, PIN ${b.pincode}. Please call to fix the exact time, add the address and send the payment link.`);
+  } else if (ev === "request") await team(`New booking request ${b.source === "whatsapp" ? "on WhatsApp" : "from the website"}: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time].label.toLowerCase() + " (" + PARTS[b.pref_time].range + ")" : slotLabel(b.slot)}, PIN ${b.pincode || "not given yet"}. Please call to fix the exact time, add the address and send the payment link.`);
   else if (ev === "resched_req") await team(`Reschedule request: ${b.resched_req || "the patient wants another time"} – please handle it on the dashboard`); else if (ev === "payment") await team("Payment screenshot received on WhatsApp – please verify");
   else if (ev === "payment_web") await team(`UPI payment screenshot uploaded for ${b.id} (${b.name}, ₹${b.amount}). Check the money has arrived, then Confirm payment and choose the collection centre.`);
 }
@@ -3382,6 +3387,18 @@ class Bot {
       await this.state(null);
       return this.action(action, id, extra);
     }
+    // "Book on WhatsApp" from the website: turn it into a booking request, tell the patient what happens next, alert the team
+    const code = role === "patient" && /Booking code:\s*H(\d{1,6})-(\d{8}|X)-([MLAX])/i.exec(text);
+    if (code) return this.waRequest(code, text);
+    // a pincode sent after a WhatsApp request that didn't have one
+    if (role === "patient" && /^\s*\d{6}\s*$/.test(text)) {
+      const r = await this.db.prepare(`SELECT id FROM bookings WHERE phone=?1 AND request_at IS NOT NULL AND COALESCE(pincode,'')='' AND status IN ('pending','expired') ORDER BY request_at DESC LIMIT 1`).bind(this.phone).first();
+      if (r) {
+        await this.db.prepare("UPDATE bookings SET pincode=?1, updated_at=?2 WHERE id=?3").bind(text.trim(), isoNow(), r.id).run();
+        await logAct(this.env, r.id, "WhatsApp", "system", `Patient sent pincode ${text.trim()}`);
+        return this.say(`Got it – pincode *${text.trim()}* added to your request ${r.id} ✅ Our team will call you ${opsNextLabel()}.`);
+      }
+    }
     // someone from our team is chatting with this person in Admin → Inbox: the bot stays quiet unless they ask for the menu
     if (this.c.human_until && Date.parse(this.c.human_until) > Date.now() && !/^(menu|0)$/i.test(text)) return;
     if (msg.type === "document" || msg.type === "image") return this.media(msg, st);
@@ -3398,6 +3415,29 @@ class Bot {
     if (st && text && !/^(menu|hi|hello|hey|start|0|cancel)$/i.test(text)) return this.answer(st, this.c.state_data, text);
     await this.state(null);
     return this.menu(true);
+  }
+  async waRequest(code, text) {
+    const env = this.env, line = (k) => ((new RegExp(`^${k}:\\s*(.+)$`, "im").exec(text) || [])[1] || "").trim();
+    const dup = await this.db.prepare(`SELECT * FROM bookings WHERE phone=?1 AND request_at IS NOT NULL AND status IN ('pending','expired') AND request_at > ?2 ORDER BY request_at DESC LIMIT 1`)
+      .bind(this.phone, new Date(Date.now() - 48 * 3600000).toISOString()).first();
+    const nextLine = `Our team works 10 AM – 7 PM (closed on Saturdays) and will call you ${opsNextLabel()} to fix the exact time and send the payment link (UPI QR).`;
+    if (dup) return this.say(`Thanks! We already have your request *${dup.id}* for ${dup.package_name || "your home test"} 🙏\n${nextLine}\nQuestions? Reply here or call 8368143677.`);
+    const pkg = testPrice(env, (await packageById(env, Number(code[1]))) || (await defaultPackage(env)));
+    const part = { M: "morning", L: "midday", A: "afternoon" }[code[3].toUpperCase()] || null;
+    let date = code[2] === "X" ? null : `${code[2].slice(0, 4)}-${code[2].slice(4, 6)}-${code[2].slice(6, 8)}`, chosen = true;
+    if (!date || !part || !requestSlots(date, part).length) { // nothing picked yet, or it has passed: the next day, to be agreed on the call
+      chosen = false; date = addDays(istParts().date, 1);
+    }
+    const p = part && chosen ? part : "morning";
+    const name = clean(line("Name"), 80) || clean(this.c.name, 80) || "WhatsApp patient";
+    const pin = /^\d{6}$/.test(line("Pincode")) ? line("Pincode") : "";
+    const f = { name, phone: this.phone, pincode: pin, date, part: p, slot: requestSlots(date, p)[0] || PARTS[p].from };
+    const { id } = await insertRequest(env, f, pkg, "whatsapp", chosen ? null : "Sent on WhatsApp without a date/time – ask what suits them", "WhatsApp");
+    await waEvent(env, "request", id).catch(() => {});
+    const when = chosen ? `*${prettyDate(date)}, ${PARTS[p].label} (${PARTS[p].range})*` : "the day and time that suit you";
+    return this.say([`Thank you${name !== "WhatsApp patient" ? " " + name.split(" ")[0] : ""}! 🙏 We've got your request for *${pkg ? pkg.name : "a home test"}*${pkg ? ` (₹${pkg.price})` : ""}.`,
+      `Ref: ${id}`, "", nextLine, chosen ? `We'll come on ${when}.` : `We'll agree ${when} on the call.`, "",
+      pin ? null : "Please reply with your *6-digit pincode* so we can check home collection in your area.", "No payment now. Questions? Reply here or call 8368143677."].filter((x) => x !== null).join("\n"));
   }
   async menu(greet) {
     const role = this.who.role;
