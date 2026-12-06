@@ -669,6 +669,7 @@ ${f.length ? `<div class="bp-f">${f.join('')}</div>` : ''}`;
       [list.filter((b) => b.status === 'no_show').length, 'Patient not available', 'no_show', 'red'],
       [list.filter((b) => isReq(b)).length, 'New requests to call', 'request', 'blue'],
       [list.filter((b) => b.status === 'pending' && !isReq(b)).length, 'Unpaid bookings', 'pending', 'amber'],
+      [data.bookings.filter((b) => b.resched_req && !['cancelled', 'not_converted'].includes(b.status)).length, '↻ Reschedule requests', 'resched', 'amber'],
     ].map(card).join('');
     const ver = data.bookings.filter((b) => b.status === 'payment_submitted' || (['pending', 'expired'].includes(b.status) && hasPaidProof(b) && b.date >= ist()));
     const rs = data.bookings.filter((b) => b.resched_req && !['cancelled', 'not_converted'].includes(b.status));
@@ -960,8 +961,8 @@ ${n ? `<span class="cap" style="width:100%;margin:auto 0 0"><i style="width:${lo
     const seen = new Set(), list = [...(cal.data ? cal.data.bookings : []), ...(data ? data.bookings : [])]
       .filter((b) => b.resched_req && !['cancelled', 'not_converted'].includes(b.status) && !seen.has(b.id) && seen.add(b.id))
       .sort((a, b) => String(a.resched_at).localeCompare(String(b.resched_at)));
-    box.hidden = !list.length;
-    box.innerHTML = list.length ? `<b class="panel-t">↻ Reschedule requests <span class="rs-n">${list.length}</span></b>${list.map((b) => `<button type="button" class="rs-item" data-act="open" data-id="${b.id}"><b>${esc(b.name)}</b><span>Booked ${fmtD(b.date)} · ${esc(whenOf(b))}</span><small>“${esc(String(b.resched_req).slice(0, 90))}”</small></button>`).join('')}` : '';
+    box.hidden = false;
+    box.innerHTML = `<b class="panel-t">↻ Reschedule requests <span class="rs-n${list.length ? '' : ' z'}">${list.length}</span></b>` + (list.length ? list.map((b) => `<button type="button" class="rs-item" data-act="open" data-id="${b.id}"><b>${esc(b.name)}</b><span>Booked ${fmtD(b.date)} · ${esc(whenOf(b))}</span><small>“${esc(String(b.resched_req).slice(0, 90))}”</small></button>`).join('') : '<p class="meta" style="margin:6px 0 0;font-size:13px">None right now. When a patient asks on WhatsApp to change their visit, it shows here and on Operations.</p>');
   }
   function renderSide() {
     const side = $('#side');
@@ -2009,6 +2010,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     { key: 'centre', tag: 'Step 2', title: 'Centre confirmation', who: 'Centre taps Accept · you chase if late' },
     { key: 'collect', tag: 'Step 3', title: 'Vial submitted to lab', who: 'You confirm after the visit' },
     { key: 'send', tag: 'Step 4', title: 'Upload & send report', who: 'You check before it goes' },
+    { key: 'resched', tag: 'Request', title: 'Reschedule requests', who: 'The patient asked · move it in Calendar' },
   ];
   const LATE_MIN = { request: 30, resched: 30, pay: 60, assign: 30, centre: 30, collect: 60, report_wait: 24 * 60, report_send: 120 };
   let opsView = 'request'; // Operations opens on the new booking requests
@@ -2026,6 +2028,11 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
       const { all, cur } = flow(b), sent = sentMap(b), reps = reportsOf(b);
       const idx = cur ? all.indexOf(cur) : -1;
       const base = { b, step: idx, all, cur };
+      if (b.resched_req) {
+        const m = minsSince(b.resched_at);
+        items.push({ ...base, stage: 'resched', since: m, late: m > LATE_MIN.resched, note: `“${b.resched_req}” · now booked ${fmtD(b.date)}, ${whenOf(b)}`, action: `<button type="button" class="btn sm" data-act="open" data-id="${b.id}">Handle request</button>` });
+        continue;
+      }
       if (isReq(b) && !hasPaidProof(b)) {
         // website request (or an online payment left unfinished): call the patient within 30 min; then it waits for payment after the link is sent
         const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at || b.created_at);
@@ -2078,7 +2085,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
     $('#opsAttn').classList.toggle('none', !late.length); $('#opsAttn').setAttribute('aria-pressed', String(opsView === 'late'));
     $('#opsTiles').innerHTML = OPS.map((o) => {
       const mine = items.filter((x) => x.stage === o.key), nl = mine.filter((x) => x.late).length, sel = opsView === o.key;
-      return `<button type="button" role="tab" aria-selected="${sel}" class="ops-tile${sel ? ' on' : ''}${nl ? ' has-late' : ''}" data-act="ops-view" data-v="${o.key}">
+      return `<button type="button" role="tab" aria-selected="${sel}" class="ops-tile${sel ? ' on' : ''}${o.key === 'resched' ? ' rq-t' : ''}${nl ? ' has-late' : ''}" data-act="ops-view" data-v="${o.key}">
 <span class="ops-n">${mine.length}${nl ? `<em>${nl} late</em>` : ''}</span><span class="ops-tag">${o.tag}</span><b>${o.title}</b><small>${o.who}</small></button>`;
     }).join('');
     $('#opsAuto').textContent = `Running by itself: ${waitingVisit} visit${waitingVisit === 1 ? '' : 's'} booked for the coming days${unpaid ? `, ${unpaid} booking${unpaid === 1 ? '' : 's'} waiting for payment` : ''}. The job to the centre, the patient's confirmation, the visit reminder and "sample received" go out automatically from 98180 28755.`;
