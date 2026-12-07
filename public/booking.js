@@ -223,6 +223,43 @@
     track('bk_whatsapp', { step: state.slot ? 'details' : 'date' });
   }));
 
+  // "Call me back": just a name and mobile number – our lab calls to book (no date, address or payment asked here)
+  const cbOpen = $('#bk-cb-open'), cbForm = $('#bk-cb');
+  if (cbOpen && cbForm) {
+    cbOpen.addEventListener('click', () => {
+      const open = cbForm.hidden; cbForm.hidden = !open; cbOpen.setAttribute('aria-expanded', String(open));
+      if (open) { funnel.started = true; once('bk_cb_open'); cbForm.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); setTimeout(() => $('#bk-cb-name').focus({ preventScroll: true }), 250); }
+    });
+    cbForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const name = $('#bk-cb-name').value.trim(), phone = $('#bk-cb-phone').value, err = $('#bk-cb-err'), btn = $('#bk-cb-send');
+      err.textContent = ''; track('bk_cb_submit');
+      const bad = [];
+      if (name.length < 2) bad.push(['bk-cb-name', 'Please enter your name.']);
+      if (!phoneOk(phone)) bad.push(['bk-cb-phone', 'Please enter a 10-digit mobile number, e.g. 98111 22333.']);
+      cbForm.querySelectorAll('.bk-field.bad').forEach((w) => w.classList.remove('bad')); cbForm.querySelectorAll('.bk-ferr').forEach((x) => x.remove());
+      if (bad.length) {
+        bad.forEach(([id, msg]) => { const w = $('#' + id).closest('.bk-field'); w.classList.add('bad'); const sp = document.createElement('span'); sp.className = 'bk-ferr'; sp.textContent = msg; w.appendChild(sp); track('bk_cb_err_' + id.slice(6)); });
+        $('#' + bad[0][0]).focus(); return;
+      }
+      if (PREVIEW) { err.textContent = 'This is a preview – booking is switched off here.'; return; }
+      btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        const body = { callback: true, name, phone, date: state.date || '', source: source(), website: cbForm.elements.website.value };
+        if (state.cfg && state.cfg.test) body.package_id = state.cfg.test.id;
+        const r = await api('/api/bookings', { method: 'POST', body: JSON.stringify(body) });
+        funnel.done = true;
+        track('generate_lead', { method: 'callback', value: state.cfg && state.cfg.amount, currency: 'INR' });
+        const done = $('#bk-cb-done');
+        done.innerHTML = `<b>Thank you, ${name.split(' ')[0].replace(/[<>&]/g, '')}!</b> Our lab will call you on <b>+91 ${phone.replace(/\D/g, '').slice(-10)}</b> ${r.opsNext || 'shortly'} to book your test.${r.id ? `<br><small>Ref ${r.id}</small>` : ''}`;
+        done.hidden = false; cbForm.hidden = true; cbOpen.setAttribute('aria-expanded', 'false');
+      } catch (e) {
+        err.textContent = e.message;
+      } finally { btn.disabled = false; btn.textContent = 'Call me back'; }
+    });
+    ['bk-cb-name', 'bk-cb-phone'].forEach((id) => $('#' + id).addEventListener('input', (e) => { const w = e.target.closest('.bk-field'); if (w.classList.contains('bad')) { w.classList.remove('bad'); const x = w.querySelector('.bk-ferr'); if (x) x.remove(); } }));
+  }
+
   // Step 2: a booking request – slot + name, phone, pincode. No payment now: our team confirms on WhatsApp and sends the payment link.
   $('#bk-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();

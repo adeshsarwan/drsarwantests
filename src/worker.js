@@ -526,6 +526,7 @@ async function createBooking(env, req) {
   const name = clean(b.name, 80), address = clean(b.address, 300), pincode = clean(b.pincode, 6);
   const city = clean(b.city, 60), state = clean(b.state, 40);
   const phone = normPhone(b.phone), date = clean(b.date, 10), slot = clean(b.slot, 5);
+  if (b.callback === true) return createCallback(env, req, b, { name, phone, date });
   if (b.request === true) return createRequest(env, req, b, { name, phone, pincode, city, state, date, slot, part: clean(b.part, 12) });
   if (name.length < 2) return bad("Please enter the patient's name.");
   if (!phone) return bad("Please enter a valid 10-digit mobile number.");
@@ -583,6 +584,25 @@ async function createRequest(env, req, b, f) {
   later(req, waEvent(env, "request", id));
   return json({ id, request: true, date: f.date, dateLabel: prettyDate(f.date), slot: f.slot, slotLabel: f.part ? `${PARTS[f.part].label} (${PARTS[f.part].range})` : slotLabel(f.slot),
     amount: price, testName: pkg ? pkg.name : "", opsNext: opsNextLabel() }, 201);
+}
+// "Call me back" (Dec 2026): just a name and mobile number. It becomes a booking request marked as a call-back; our lab
+// calls, agrees the day and time, takes the address and sends the payment link. The team gets a WhatsApp alert.
+async function createCallback(env, req, b, f) {
+  if (f.name.length < 2) return bad("Please enter your name.");
+  if (!f.phone) return bad("Please enter a valid 10-digit mobile number.");
+  // the day they had selected, if it can still be booked; otherwise the first open day. The time is agreed on the call.
+  const first = addDays(istParts().date, 1);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(f.date) && requestSlots(f.date, "afternoon").length ? f.date : first;
+  const part = requestSlots(date, "morning").length ? "morning" : "afternoon";
+  // the same number asking twice within a day doesn't make a second request
+  const dup = await env.DB.prepare("SELECT id FROM bookings WHERE phone=?1 AND request_at > ?2 AND status='pending' ORDER BY request_at DESC LIMIT 1")
+    .bind(f.phone, new Date(Date.now() - 24 * 3600000).toISOString()).first();
+  if (dup) return json({ id: dup.id, callback: true, opsNext: opsNextLabel() }, 200);
+  const pkg = testPrice(env, (await packageById(env, b.package_id)) || (await defaultPackage(env)));
+  const { id } = await insertRequest(env, { name: f.name, phone: f.phone, date, slot: requestSlots(date, part)[0], part }, pkg, clean(b.source, 300),
+    "📞 Call-back request: asked us to call them. Day and time not chosen yet.", "Website");
+  later(req, waEvent(env, "request", id));
+  return json({ id, callback: true, opsNext: opsNextLabel() }, 201);
 }
 // a booking request (no payment yet): our team calls, adds the address, fixes the time and sends the payment link
 async function insertRequest(env, f, pkg, source, notes, by) {
@@ -3168,7 +3188,8 @@ async function waEvent(env, ev, id, extra = {}) {
   } else if (ev === "moved") { // new date/time set by our team: patient told, centre gets the job again to accept the new time
     await deliver(env, b, "moved", { S, T });
     if (b.centre_id) await deliver(env, b, "center", { S, T });
-  } else if (ev === "request") await team(`New booking request ${b.source === "whatsapp" ? "on WhatsApp" : "from the website"}: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time].label.toLowerCase() + " (" + PARTS[b.pref_time].range + ")" : slotLabel(b.slot)}, PIN ${b.pincode || "not given yet"}. Please call to fix the exact time, add the address and send the payment link.`);
+  } else if (ev === "request" && /^📞/.test(b.notes || "")) await team(`📞 Call-back request from the website: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}. Please call them, agree the day and time, add the address and send the payment link.`);
+  else if (ev === "request") await team(`New booking request ${b.source === "whatsapp" ? "on WhatsApp" : "from the website"}: ${b.name}, +91 ${b.phone}, ${(b.tests || []).map((t) => t.name).join(", ") || "home test"}, ${prettyDate(b.date)} ${b.pref_time && PARTS[b.pref_time] ? PARTS[b.pref_time].label.toLowerCase() + " (" + PARTS[b.pref_time].range + ")" : slotLabel(b.slot)}, PIN ${b.pincode || "not given yet"}. Please call to fix the exact time, add the address and send the payment link.`);
   else if (ev === "resched_req") await team(`Reschedule request: ${b.resched_req || "the patient wants another time"} – please handle it on the dashboard`); else if (ev === "payment") await team("Payment screenshot received on WhatsApp – please verify");
   else if (ev === "payment_web") await team(`UPI payment screenshot uploaded for ${b.id} (${b.name}, ₹${b.amount}). Check the money has arrived, then Confirm payment and choose the collection centre.`);
 }
