@@ -2037,7 +2037,7 @@ ${DSLSmart.html(s.data, { banner: `Preview · ${b ? b.name + ' · ' : ''}${id} �
         // website request (or an online payment left unfinished): call the patient within 30 min; then it waits for payment after the link is sent
         const sentLink = sentMap(b).paylink, m = minsSince(sentLink || b.request_at || b.created_at);
         items.push({ ...base, stage: 'request', since: m, late: !sentLink && m > LATE_MIN.request,
-          note: triedOnline(b) && !sentLink ? `Tried to pay ₹${b.amount} online ${when(b.created_at)} but didn't finish · call +91 ${b.phone}` : needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : prefOf(b) ? `Wants ${prefOf(b)[0].toLowerCase()} (${prefOf(b)[1]}) · set the exact time` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
+          note: /^📞/.test(b.notes || '') && !sentLink && needsAddr(b) ? `📞 Asked us to call back ${when(b.request_at)} · call +91 ${b.phone} to agree the day & time` : triedOnline(b) && !sentLink ? `Tried to pay ₹${b.amount} online ${when(b.created_at)} but didn't finish · call +91 ${b.phone}` : needsAddr(b) ? `Requested ${when(b.request_at)} · PIN ${b.pincode}${b.city ? ' · ' + b.city : ''} · call +91 ${b.phone}` : prefOf(b) ? `Wants ${prefOf(b)[0].toLowerCase()} (${prefOf(b)[1]}) · set the exact time` : sentLink ? `Payment link sent ${when(sentLink)} · waiting for payment` : 'Details complete · send the payment link',
           action: cur ? cur.act : '' });
         continue;
       }
